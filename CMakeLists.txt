@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -16,7 +16,7 @@ endif()
 
 option(DESKTOPREPLAY_BUILD_TESTS "Build DesktopReplay unit tests" ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network)
 qt_standard_project_setup()
 qt_policy(SET QTP0001 NEW)  # /qt/qml/ resource prefix for QML modules
 
@@ -229,6 +229,7 @@ qt_add_executable(DesktopReplay WIN32
     src/main.cpp
     src/app/version.rc
     src/app/Application.cpp
+    src/app/UpdateChecker.cpp
     src/app/GlobalHotkey.cpp
     src/presentation/ThemeManager.cpp
 )
@@ -239,6 +240,7 @@ target_link_libraries(DesktopReplay PRIVATE
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
+    Qt6::Network
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2

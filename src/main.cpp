@@ -1,10 +1,12 @@
 #include "app/Application.hpp"
+#include "app/UpdateChecker.hpp"
 #include "diagnostics/Logger.hpp"
 
 #include <QApplication>
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QIcon>
+#include <QCursor>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -128,10 +130,13 @@ int main(int argc, char* argv[])
         const auto showWindow = [mainWindow]() { mainWindow->showNormal(); mainWindow->raise(); mainWindow->requestActivate(); };
         QObject::connect(showAction, &QAction::triggered, mainWindow, showWindow);
         QObject::connect(quitAction, &QAction::triggered, &qtApplication, &QCoreApplication::quit);
-        QObject::connect(&tray, &QSystemTrayIcon::activated, mainWindow, [showWindow](QSystemTrayIcon::ActivationReason reason) {
-            if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) showWindow();
+        QObject::connect(&tray, &QSystemTrayIcon::activated, mainWindow, [showWindow, &trayMenu](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Context) {
+                trayMenu.popup(QCursor::pos());
+            } else if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+                showWindow();
+            }
         });
-        tray.setContextMenu(&trayMenu);
         tray.show();
     } else {
         qtApplication.setQuitOnLastWindowClosed(true);
@@ -155,6 +160,7 @@ int main(int argc, char* argv[])
     }
 #endif
 
+    dr::checkForUpdates(&qtApplication, &russian);
     const int exitCode = qtApplication.exec();
     application.shutdown();
     DR_LOG_INFO("DesktopReplay exiting with code {}", exitCode);

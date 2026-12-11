@@ -329,7 +329,7 @@ void ReplayEngine::workerLoop()
                     break;
                 }
                 if (m_hasFrame) {
-                    current = m_latestFrame;
+                    current = std::move(m_latestFrame);
                     m_hasFrame = false;
                 }
                 if (current.isNull()) {
@@ -347,7 +347,7 @@ void ReplayEngine::workerLoop()
                     break;
                 }
                 if (m_hasFrame) {
-                    current = m_latestFrame;  // QImage is implicitly shared
+                    current = std::move(m_latestFrame);  // QImage is implicitly shared
                     m_hasFrame = false;
                 }
             }

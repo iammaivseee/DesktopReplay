@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "desktopreplay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Continuous desktop replay buffer for Windows",
   "builtin-baseline": "d8503b31b695e197a6ed7e0a3005f8f8dfa433b5",
   "dependencies": [
