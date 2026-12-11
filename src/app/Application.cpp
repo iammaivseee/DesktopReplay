@@ -1,0 +1,1266 @@
+#include "app/Application.hpp"
+
+#include "app/GlobalHotkey.hpp"
+#include "settings/ReplayPresets.hpp"
+#include "capture/MonitorManager.hpp"
+#include "diagnostics/Logger.hpp"
+#include "graphics/CursorRenderer.hpp"
+#ifdef DR_HAS_ENCODING
+#include "audio/AudioDeviceManager.hpp"
+#include "replay/ReplayEngine.hpp"
+#include "replay/ReplayExporter.hpp"
+#include "replay/ReplayDiskSpace.hpp"
+#include "replay/ReplayNaming.hpp"
+#include "replay/ReplaySelection.hpp"
+#endif
+
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QQmlEngine>
+#include <QScreen>
+#include <QWindow>
+#include <QUrl>
+
+#include <algorithm>
+#include <cstddef>
+#include <limits>
+#include <cmath>
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace dr {
+
+Application::Application(QObject* parent)
+    : QObject(parent)
+    , m_settings(SettingsManager::defaultFilePath())
+{
+    connect(&m_capture, &CaptureManager::stateChanged, this, &Application::captureStateChanged);
+    connect(&m_capture, &CaptureManager::statsChanged, this, &Application::captureStatsChanged);
+
+    m_selectionTimer.setSingleShot(true);
+    connect(&m_selectionTimer, &QTimer::timeout, this, &Application::cancelSelectiveSave);
+    m_statsTimer.setInterval(500);
+    connect(&m_statsTimer, &QTimer::timeout, this, &Application::replayStatsChanged);
+}
+
+Application::~Application()
+{
+#ifdef DR_HAS_ENCODING
+    delete m_replay;
+    m_replay = nullptr;
+#endif
+}
+
+bool Application::initialize()
+{
+    const bool loaded = m_settings.load();
+
+    m_startupWarnings = m_settings.warnings();
+    for (const QString& warning : m_startupWarnings) {
+        DR_LOG_WARN("Configuration: {}", warning.toStdString());
+    }
+
+    m_themeManager.setMode(toString(m_settings.settings().general.theme));
+    connect(&m_themeManager, &ThemeManager::modeChanged, this, &Application::persistTheme);
+
+    const AppSettings& settings = m_settings.settings();
+    const StorageSettings& storage = settings.storage;
+    m_outputDirectory =
+        storage.outputDirectory.isEmpty() ? SettingsManager::defaultOutputDirectory() : storage.outputDirectory;
+
+    DR_LOG_INFO("Settings file: {}", m_settings.filePath().toStdString());
+    DR_LOG_INFO("Replay output directory: {}", m_outputDirectory.toStdString());
+    DR_LOG_INFO("Theme: {}", m_themeManager.mode().toStdString());
+
+    m_captureCursor = settings.video.captureCursor;
+
+#ifdef DR_HAS_ENCODING
+    m_audioInputNames = {tr("System default")};
+    m_audioInputIds = {QString()};
+    for (const auto& device : enumerateAudioInputs()) {
+        m_audioInputNames.append(device.name + (device.isDefault ? tr(" (default)") : QString()));
+        m_audioInputIds.append(device.id);
+    }
+    const auto& savedInput = m_settings.settings().audio.microphoneDeviceId;
+    if (!savedInput.isEmpty() && !m_audioInputIds.contains(savedInput)) {
+        m_audioInputNames.append(tr("Unavailable saved microphone"));
+        m_audioInputIds.append(savedInput);
+    }
+    m_audioOutputNames.clear();
+    m_audioOutputIds.clear();
+    m_audioOutputNames.append(tr("System default"));
+    m_audioOutputIds.append(QString());
+    const QList<AudioOutputDevice> audioOutputs = enumerateAudioOutputs();
+    for (const AudioOutputDevice& device : audioOutputs) {
+        QString label = device.name;
+        if (device.isDefault) {
+            label += tr(" (default)");
+        }
+        m_audioOutputNames.append(label);
+        m_audioOutputIds.append(device.id);
+    }
+    DR_LOG_INFO("Audio output devices: {} available", audioOutputs.size());
+#endif
+
+    // Register the configured chords with Windows so saving also works while
+    // another application is focused. Window shortcuts in QML remain a
+    // fallback when registration is refused (for example when another process
+    // already owns the chord).
+    m_hotkeys = new GlobalHotkey(this);
+    connect(m_hotkeys, &GlobalHotkey::activated, this, [this](int id) {
+        if (id == 1) {
+            saveReplay(m_settings.settings().instantSave.durationSeconds);
+        } else if (id == 2) {
+            requestSelectiveSave();
+        }
+    });
+
+    registerHotkeys(settings.hotkeys, true);
+
+    const QString monitorId = settings.video.monitorId;
+    if (settings.general.autoEnableReplayBuffer) {
+        startReplayEngine(monitorId);
+    } else {
+        DR_LOG_INFO("Replay buffer is disabled in settings");
+    }
+
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr && m_replay->isRunning()) {
+        m_capture.setFrameCallback([this](const CaptureFrame& frame) { onCaptureFrame(frame); });
+    }
+
+    m_exporter = new ReplayExporter(this);
+    connect(m_exporter, &ReplayExporter::exportFinished, this,
+            [this](quint64 id, bool success, const QString& error, const QString& path,
+                   double requestedSeconds, double actualSeconds) {
+                Q_UNUSED(id);
+                if (success) {
+                    const auto& options = m_settings.settings().notifications;
+                    QStringList lines;
+                    lines << (options.replaceDefaultMessage && !options.message.isEmpty() ? options.message : tr("Replay saved"));
+                    if (!options.replaceDefaultMessage && !options.message.isEmpty()) lines << options.message;
+                    if (options.showDuration) lines << tr("Duration: %1 s").arg(actualSeconds, 0, 'f', 1);
+                    if (options.showFilename) lines << tr("Filename: %1").arg(QFileInfo(path).fileName());
+                    if (options.showPath) lines << tr("Path: %1").arg(QDir::toNativeSeparators(QFileInfo(path).absolutePath()));
+                    Q_UNUSED(requestedSeconds);
+                    emit replaySaveFinished(true, lines.join(QLatin1Char('\n')), path);
+                } else {
+                    emit replaySaveFinished(false, tr("Replay export failed: %1").arg(error), path);
+                }
+            });
+    DR_LOG_INFO("Replay export queue started (max 4 pending jobs)");
+#endif
+
+    QString captureError;
+    if (m_capture.start(monitorId, &captureError)) {
+        DR_LOG_INFO("Screen capture requested for monitor id '{}'", monitorId.toStdString());
+    } else {
+        DR_LOG_WARN("Screen capture is unavailable: {}", captureError.toStdString());
+    }
+
+    m_statsTimer.start();
+
+    if (!loaded) {
+        DR_LOG_ERROR("Settings could not be fully loaded; running with validated defaults");
+    }
+
+    return true;
+}
+
+bool Application::instantHotkeyActive() const
+{
+    return m_hotkeys && m_hotkeys->isActive(1);
+}
+
+bool Application::selectiveHotkeyActive() const
+{
+    return m_hotkeys && m_hotkeys->isActive(2);
+}
+
+bool Application::registerHotkeys(const HotkeySettings& hotkeys, bool allowFallback)
+{
+    m_hotkeys->unregisterAll();
+    QStringList messages;
+    const bool instant = m_hotkeys->registerHotkey(1, hotkeys.instantSave, allowFallback);
+    if (!m_hotkeys->lastError().isEmpty()) messages.append(m_hotkeys->lastError());
+    const bool selective = m_hotkeys->registerHotkey(2, hotkeys.selectiveSave, allowFallback);
+    if (!m_hotkeys->lastError().isEmpty()) messages.append(m_hotkeys->lastError());
+    m_hotkeyStatus = messages.isEmpty() ? tr("Both global shortcuts are active.") : messages.join('\n');
+    DR_LOG_INFO("Hotkeys: {}", m_hotkeyStatus.toStdString());
+    emit hotkeySettingsChanged();
+    return instant && selective;
+}
+
+bool Application::applyHotkeys(const QString& instant, const QString& selective)
+{
+    const QString first = GlobalHotkey::normalizedSequence(instant);
+    const QString second = GlobalHotkey::normalizedSequence(selective);
+    if (first.isEmpty() || second.isEmpty() || first == second) {
+        m_hotkeyStatus = tr("Enter two different shortcuts with Ctrl, Alt, Shift or Win and a letter, digit, function or navigation key.");
+        emit hotkeySettingsChanged();
+        return false;
+    }
+    const AppSettings previous = m_settings.settings();
+    HotkeySettings candidate{first, second};
+    if (!registerHotkeys(candidate, false)) {
+        const QString failure = m_hotkeyStatus;
+        registerHotkeys(previous.hotkeys, true);
+        m_hotkeyStatus = failure + '\n' + tr("Previous shortcuts retained.") + '\n' + m_hotkeyStatus;
+        emit hotkeySettingsChanged();
+        return false;
+    }
+    AppSettings updated = previous;
+    updated.hotkeys = candidate;
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) {
+        m_settings.setSettings(previous);
+        registerHotkeys(previous.hotkeys, true);
+        m_hotkeyStatus = tr("Could not save settings. Previous shortcuts retained.") + '\n' + m_hotkeyStatus;
+        emit hotkeySettingsChanged();
+        return false;
+    }
+    emit hotkeySettingsChanged();
+    return true;
+}
+
+void Application::shutdown()
+{
+    cancelSelectiveSave();
+    m_statsTimer.stop();
+    if (m_hotkeys != nullptr) {
+        m_hotkeys->unregisterAll();
+    }
+#ifdef DR_HAS_ENCODING
+    if (m_exporter != nullptr) {
+        m_exporter->shutdown();
+    }
+#endif
+    m_capture.stop();
+
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        m_replay->stop();
+        delete m_replay;
+        m_replay = nullptr;
+    }
+#endif
+}
+
+void Application::startReplayEngine(const QString& monitorId)
+{
+#ifdef DR_HAS_ENCODING
+    const AppSettings& settings = m_settings.settings();
+
+    const QList<MonitorInfo> monitors = MonitorManager::enumerate();
+    MonitorInfo monitor;
+    if (!MonitorManager::resolve(monitorId, monitors, &monitor)) {
+        DR_LOG_WARN("Replay buffer not started: the selected monitor is unavailable");
+        return;
+    }
+
+    m_capture.setFrameRateLimit(settings.video.fps);
+    ReplayEngineConfig config;
+    config.size = settings.video.nativeResolution
+        ? monitor.resolution : QSize(settings.video.width, settings.video.height);
+    config.fps = settings.video.fps;
+    config.bitrateKbps = settings.video.bitrateMbps * 1000;
+    config.maxBitrateKbps = (settings.video.maxBitrateMbps > 0 ? settings.video.maxBitrateMbps : settings.video.bitrateMbps * 2) * 1000;
+    config.quality = settings.video.quality;
+    config.rateControl = static_cast<int>(settings.video.rateControl);
+    config.gopSeconds = settings.replayBuffer.gopSeconds;
+    config.bufferSeconds = settings.replayBuffer.maxDurationSeconds;
+    config.memoryLimitBytes =
+        static_cast<size_t>(settings.replayBuffer.memoryLimitMiB) * 1024u * 1024u;
+    config.systemAudioEnabled = settings.audio.systemAudioEnabled;
+    config.audioDeviceId =
+        settings.audio.followDefaultDevice ? QString() : settings.audio.outputDeviceId;
+    config.audioSampleRate = settings.audio.sampleRate;
+    config.audioChannels = settings.audio.channels;
+    config.audioBitrateKbps = settings.audio.bitrateKbps;
+    config.audioVolume = settings.audio.systemVolume;
+    config.mergeAudio = settings.audio.mergeAudio;
+    config.microphoneEnabled = settings.audio.microphoneEnabled;
+    config.microphoneDeviceId = settings.audio.microphoneDeviceId;
+    config.microphoneVolume = settings.audio.microphoneVolume;
+    config.noiseSuppression = settings.audio.noiseSuppression;
+    config.echoCancellation = settings.audio.echoCancellation;
+
+    switch (settings.video.encoder) {
+    case EncoderBackend::Nvenc:
+        config.preferredEncoder = QStringLiteral("h264_nvenc");
+        break;
+    case EncoderBackend::Amf:
+        config.preferredEncoder = QStringLiteral("h264_amf");
+        break;
+    case EncoderBackend::Qsv:
+        config.preferredEncoder = QStringLiteral("h264_qsv");
+        break;
+    case EncoderBackend::Software:
+        config.preferredEncoder = QStringLiteral("libx264");
+        break;
+    case EncoderBackend::Auto:
+        config.preferredEncoder.clear();
+        break;
+    }
+
+    ReplayEngine* engine = new ReplayEngine();
+    QString error;
+    if (!engine->start(config, &error)) {
+        DR_LOG_WARN("Replay buffer is unavailable: {}", error.toStdString());
+        delete engine;
+        return;
+    }
+    {
+        std::lock_guard lock(m_replayMutex);
+        m_replay = engine;
+    }
+    DR_LOG_INFO("Replay buffer records the last {} s in RAM ({} MiB limit, {} fps)",
+                settings.replayBuffer.maxDurationSeconds, settings.replayBuffer.memoryLimitMiB,
+                settings.video.fps);
+#else
+    Q_UNUSED(monitorId);
+    DR_LOG_WARN("Replay buffer is unavailable: this build has no video encoding support");
+#endif
+}
+
+void Application::onCaptureFrame(const CaptureFrame& frame)
+{
+    if (!frame.hasNewImage) {
+        return;
+    }
+#ifdef DR_HAS_ENCODING
+    std::lock_guard replayLock(m_replayMutex);
+    if (m_replay == nullptr || !m_replay->isRunning() || !frame.texture || !frame.device
+        || !frame.deviceContext) {
+        return;
+    }
+
+    QString error;
+    QImage image = m_frameReader.read(frame.device.Get(), frame.deviceContext.Get(),
+                                      frame.texture.Get(), &error);
+    if (image.isNull()) {
+        DR_LOG_WARN("Cannot read the captured frame for the replay buffer: {}",
+                    error.toStdString());
+        return;
+    }
+
+    if (m_captureCursor && frame.cursorVisible && !frame.cursorImage.isNull()) {
+        drawCursor(image, frame.cursorImage, frame.cursorHotspot,
+                   QPoint(static_cast<int>(frame.cursorPosition.x),
+                          static_cast<int>(frame.cursorPosition.y)));
+    }
+    const QSize targetSize = m_replay->frameSize();
+    if (image.size() != targetSize) {
+        image = image.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    m_replay->submitFrame(image);
+#else
+    Q_UNUSED(frame);
+#endif
+}
+
+QString Application::version() const
+{
+    return QStringLiteral(DR_APP_VERSION);
+}
+
+QString Application::qtVersion() const
+{
+    return QString::fromLatin1(qVersion());
+}
+
+QString Application::buildType() const
+{
+#ifdef DR_BUILD_TYPE
+    return QStringLiteral(DR_BUILD_TYPE);
+#else
+    return QStringLiteral("unknown");
+#endif
+}
+
+QString Application::settingsPath() const
+{
+    return m_settings.filePath();
+}
+
+QString Application::captureResolution() const
+{
+    const QSize size = m_capture.stats().frameSize;
+    return size.isEmpty() ? QString() : QStringLiteral("%1 × %2").arg(size.width()).arg(size.height());
+}
+
+QString Application::logPath() const
+{
+    return logging::currentFile();
+}
+
+bool Application::replayActive() const
+{
+#ifdef DR_HAS_ENCODING
+    return m_replay != nullptr && m_replay->isRunning();
+#else
+    return false;
+#endif
+}
+
+QString Application::replayEncoder() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return m_replay->encoderName();
+    }
+#endif
+    return {};
+}
+
+QString Application::replayError() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return m_replay->lastError();
+    }
+#endif
+    return {};
+}
+
+double Application::replayBufferSeconds() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return m_replay->stats().durationSeconds;
+    }
+#endif
+    return 0.0;
+}
+
+double Application::replayMemoryMiB() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return static_cast<double>(m_replay->stats().memoryBytes) / (1024.0 * 1024.0);
+    }
+#endif
+    return 0.0;
+}
+
+int Application::replayPacketCount() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return static_cast<int>(m_replay->stats().packetCount);
+    }
+#endif
+    return 0;
+}
+
+int Application::replayGopCount() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return static_cast<int>(m_replay->stats().gopCount);
+    }
+#endif
+    return 0;
+}
+
+int Application::replayEvictedPackets() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return static_cast<int>(m_replay->stats().evictedPackets);
+    }
+#endif
+    return 0;
+}
+
+int Application::replayPendingExports() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_exporter != nullptr) {
+        return m_exporter->pendingJobs();
+    }
+#endif
+    return 0;
+}
+
+float Application::microphoneLevel() const
+{
+#ifdef DR_HAS_ENCODING
+    return m_replay ? m_replay->microphoneLevel() : 0.0f;
+#else
+    return 0.0f;
+#endif
+}
+
+bool Application::microphoneActive() const
+{
+#ifdef DR_HAS_ENCODING
+    return m_replay && m_replay->microphoneActive();
+#else
+    return false;
+#endif
+}
+
+QString Application::microphoneDevice() const
+{
+#ifdef DR_HAS_ENCODING
+    return m_replay ? m_replay->microphoneDeviceName() : QString();
+#else
+    return {};
+#endif
+}
+
+int Application::audioInputIndex() const
+{
+    return std::max(0, static_cast<int>(m_audioInputIds.indexOf(m_settings.settings().audio.microphoneDeviceId)));
+}
+
+bool Application::audioActive() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return m_replay->audioActive();
+    }
+#endif
+    return false;
+}
+
+QString Application::audioDevice() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr) {
+        return m_replay->audioDeviceName();
+    }
+#endif
+    return {};
+}
+
+int Application::audioOutputIndex() const
+{
+    const AudioSettings& audio = m_settings.settings().audio;
+    if (audio.followDefaultDevice || audio.outputDeviceId.isEmpty()) {
+        return 0;
+    }
+    const int index = m_audioOutputIds.indexOf(audio.outputDeviceId);
+    return index >= 0 ? index : 0;
+}
+
+bool Application::systemAudioEnabled() const
+{
+    return m_settings.settings().audio.systemAudioEnabled;
+}
+
+int Application::audioVolume() const
+{
+    return m_settings.settings().audio.systemVolume;
+}
+
+int Application::audioBitrateKbps() const
+{
+    return m_settings.settings().audio.bitrateKbps;
+}
+
+bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, int bitrateKbps,
+                                     int inputIndex, bool microphoneEnabled, int microphoneVolume, bool mergeAudio, bool noiseSuppression, bool echoCancellation)
+{
+    const bool indexValid = deviceIndex >= 0 && deviceIndex < m_audioOutputIds.size();
+    AudioSettings audio = m_settings.settings().audio;
+    audio.systemAudioEnabled = enabled;
+    audio.systemVolume = std::clamp(volume, 0, 100);
+    if (inputIndex < 0 || inputIndex >= m_audioInputIds.size()) return false;
+    audio.mergeAudio = mergeAudio;
+    audio.microphoneEnabled = microphoneEnabled;
+    audio.microphoneDeviceId = m_audioInputIds.at(inputIndex);
+    audio.microphoneVolume = std::clamp(microphoneVolume, 0, 100);
+    audio.noiseSuppression = noiseSuppression;
+    audio.echoCancellation = echoCancellation;
+    audio.bitrateKbps = std::clamp(bitrateKbps, 64, 320);
+    if (indexValid && deviceIndex > 0) {
+        audio.followDefaultDevice = false;
+        audio.outputDeviceId = m_audioOutputIds.at(deviceIndex);
+    } else {
+        audio.followDefaultDevice = true;
+        audio.outputDeviceId.clear();
+    }
+
+    const AppSettings previous = m_settings.settings();
+    AppSettings settings = previous;
+    settings.audio = audio;
+    m_settings.setSettings(settings);
+    if (!m_settings.save()) {
+        m_settings.setSettings(previous);
+        DR_LOG_WARN("Audio settings could not be saved");
+        return false;
+    }
+
+    const QString deviceLabel =
+        audio.followDefaultDevice ? tr("system default") : audio.outputDeviceId;
+    DR_LOG_INFO("Audio settings updated: enabled={}, device='{}', volume={}, bitrate={} kbps",
+                enabled, deviceLabel.toStdString(), audio.systemVolume, audio.bitrateKbps);
+
+#ifdef DR_HAS_ENCODING
+    bool restartOk = true;
+    const bool wasRunning = m_replay != nullptr && m_replay->isRunning();
+    if (wasRunning) {
+        // The capture thread calls into m_replay, so pause capture before the
+        // engine object is replaced.
+        m_capture.stop();
+        {
+            std::lock_guard lock(m_replayMutex);
+            m_replay->stop();
+            delete m_replay;
+            m_replay = nullptr;
+        }
+        startReplayEngine(m_settings.settings().video.monitorId);
+        QString captureError;
+        if (m_capture.start(m_settings.settings().video.monitorId, &captureError)) {
+            DR_LOG_INFO("Replay buffer restarted to apply the new audio configuration");
+        } else {
+            restartOk = false;
+            DR_LOG_WARN("Screen capture could not restart after the audio change: {}",
+                        captureError.toStdString());
+        }
+    }
+#endif
+
+    emit audioSettingsChanged();
+    emit replayStatsChanged();
+#ifdef DR_HAS_ENCODING
+    return restartOk && (!wasRunning || (m_replay && m_replay->isRunning()));
+#else
+    return true;
+#endif
+}
+
+bool Application::notificationsVisualEnabled() const
+{
+    return m_settings.settings().notifications.visualEnabled;
+}
+
+int Application::notificationDurationMs() const
+{
+    return m_settings.settings().notifications.durationMs;
+}
+
+void Application::excludeWindowFromCapture(QWindow* window) const
+{
+#ifdef Q_OS_WIN
+    if (window && !SetWindowDisplayAffinity(reinterpret_cast<HWND>(window->winId()), 0x00000011)) {
+        DR_LOG_WARN("Could not exclude notification from capture (Windows error {})", GetLastError());
+    }
+#else
+    Q_UNUSED(window);
+#endif
+}
+
+QScreen* Application::recordingScreen() const
+{
+    const auto monitors = MonitorManager::enumerate();
+    MonitorInfo monitor;
+    QScreen* result = QGuiApplication::primaryScreen();
+    if (MonitorManager::resolve(m_settings.settings().video.monitorId, monitors, &monitor)) {
+        for (QScreen* screen : QGuiApplication::screens()) {
+            if (screen->name().compare(monitor.deviceName, Qt::CaseInsensitive) == 0) {
+                result = screen;
+                break;
+            }
+        }
+    }
+    // QGuiApplication owns screens; QML must never delete one returned by an invokable.
+    if (result)
+        QQmlEngine::setObjectOwnership(result, QQmlEngine::CppOwnership);
+    return result;
+}
+
+QString Application::notificationPosition() const
+{
+    return toString(m_settings.settings().notifications.position);
+}
+
+QString Application::notificationMessage() const
+{
+    return m_settings.settings().notifications.message;
+}
+
+bool Application::notificationReplaceDefault() const { return m_settings.settings().notifications.replaceDefaultMessage; }
+
+bool Application::notificationShowDuration() const { return m_settings.settings().notifications.showDuration; }
+bool Application::notificationShowFilename() const { return m_settings.settings().notifications.showFilename; }
+bool Application::notificationShowPath() const { return m_settings.settings().notifications.showPath; }
+
+bool Application::setNotificationSettings(const QString& position, const QString& message, bool duration, bool filename, bool path, bool replaceDefault)
+{
+    const auto parsed = notificationPositionFromString(position);
+    if (toString(parsed) != position || message.size() > 120) return false;
+    const AppSettings previous = m_settings.settings();
+    AppSettings updated = previous;
+    updated.notifications.position = parsed;
+    updated.notifications.message = message;
+    updated.notifications.replaceDefaultMessage = replaceDefault;
+    updated.notifications.showDuration = duration;
+    updated.notifications.showFilename = filename;
+    updated.notifications.showPath = path;
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) { m_settings.setSettings(previous); return false; }
+    emit notificationSettingsChanged();
+    return true;
+}
+
+bool Application::closeToTray() const
+{
+    return m_settings.settings().general.closeToTray;
+}
+
+bool Application::startMinimized() const
+{
+    return m_settings.settings().general.startMinimized;
+}
+
+void Application::playNotificationSound(bool success)
+{
+    if (!m_settings.settings().notifications.soundEnabled) {
+        return;
+    }
+#ifdef Q_OS_WIN
+    MessageBeep(success ? MB_ICONASTERISK : MB_ICONHAND);
+#else
+    Q_UNUSED(success);
+#endif
+}
+
+bool Application::setOutputFormat(int index)
+{
+    if (index < 0 || index > 1) return false;
+    const AppSettings previous = m_settings.settings();
+    AppSettings updated = previous;
+    updated.storage.container = index == 1 ? ContainerFormat::Mkv : ContainerFormat::Mp4;
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) { m_settings.setSettings(previous); return false; }
+    emit outputFormatChanged();
+    return true;
+}
+
+bool Application::setInstantSaveSeconds(int seconds)
+{
+    if (seconds < 1 || seconds > 1800) return false;
+    const AppSettings previous = m_settings.settings();
+    AppSettings updated = previous;
+    updated.instantSave.durationSeconds = seconds;
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) { m_settings.setSettings(previous); return false; }
+    emit instantSaveSecondsChanged();
+    return true;
+}
+
+void Application::saveInstantReplay()
+{
+    saveReplay(m_settings.settings().instantSave.durationSeconds);
+}
+
+int Application::initialReplayDuration() const
+{
+    return dr::initialReplayDuration(m_settings.settings().selectiveSave, selectiveSaveSeconds());
+}
+
+QString Application::applyReplayPresets(const QString& text)
+{
+    QList<int> presets;
+    QString error;
+    if (!parseReplayPresets(text, &presets, &error)) return error;
+    const AppSettings previous = m_settings.settings();
+    AppSettings updated = previous;
+    updated.selectiveSave.presetsSeconds = presets;
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) {
+        m_settings.setSettings(previous);
+        return tr("Could not save presets. Previous settings retained.");
+    }
+    emit replayPresetsChanged();
+    return {};
+}
+
+void Application::requestSelectiveSave()
+{
+#ifdef DR_HAS_ENCODING
+    // Repeated hotkeys must neither move the endpoint nor prolong retention.
+    if (m_selection) return;
+    if (!m_replay || !m_replay->isRunning()) {
+        emit replaySaveFinished(false, tr("The replay buffer is not running yet."), {});
+        return;
+    }
+    auto snapshot = std::make_unique<ReplayExportJob>();
+    QString error;
+    m_selectionTime = QDateTime::currentDateTime();
+    if (!m_replay->createSnapshotWithAudio(std::numeric_limits<int>::max(),
+            &snapshot->packets, &snapshot->streamInfo, &snapshot->audioPackets,
+            &snapshot->audioInfo, &snapshot->audioStartPts, &error, &snapshot->micPackets)) {
+        emit replaySaveFinished(false, tr("Snapshot failed: %1").arg(error), {});
+        return;
+    }
+    // Bound audio to the frozen video endpoint as well.
+    *snapshot = selectFrozenReplay(*snapshot, frozenReplayDuration(*snapshot));
+    m_selection = std::move(snapshot);
+    m_selectionTimer.start(m_settings.settings().selectiveSave.menuTimeoutSeconds * 1000);
+    emit selectiveSaveChanged();
+    emit selectiveSaveRequested();
+#else
+    emit replaySaveFinished(false, tr("This build has no video encoding support."), {});
+#endif
+}
+
+double Application::selectiveSaveSeconds() const
+{
+#ifdef DR_HAS_ENCODING
+    return m_selection ? frozenReplayDuration(*m_selection) : 0.0;
+#else
+    return 0.0;
+#endif
+}
+
+void Application::cancelSelectiveSave()
+{
+    m_selectionTimer.stop();
+#ifdef DR_HAS_ENCODING
+    if (!m_selection) return;
+    m_selection.reset();
+#endif
+    emit selectiveSaveChanged();
+    emit selectiveSaveClosed();
+}
+
+bool Application::saveSelectiveReplay(double seconds, bool includeMicrophone)
+{
+#ifdef DR_HAS_ENCODING
+    if (!m_selection || !std::isfinite(seconds) || seconds <= 0) {
+        emit replaySaveFinished(false, tr("The selection expired or its duration is invalid."), {});
+        return false;
+    }
+    if (!includeMicrophone && m_settings.settings().audio.mergeAudio && m_settings.settings().audio.microphoneEnabled) {
+        emit replaySaveFinished(false, tr("To save without the microphone, turn off audio merging."), {});
+        return false;
+    }
+    ReplayExportJob job = selectFrozenReplay(*m_selection, seconds);
+    if (!includeMicrophone && m_settings.settings().audio.microphoneEnabled) {
+        if (job.micPackets.empty()) {
+            emit replaySaveFinished(false, tr("System-only audio is unavailable. Try again after the buffer has recorded audio."), {});
+            return false;
+        }
+        job.audioPackets = std::move(job.micPackets);
+    }
+    job.micPackets.clear();
+    if (!enqueueReplay(std::move(job), m_selectionTime)) return false;
+    if (m_settings.settings().selectiveSave.rememberLastDuration) {
+        const AppSettings previous = m_settings.settings();
+        AppSettings updated = m_settings.settings();
+        updated.selectiveSave.lastDurationSeconds = std::clamp(static_cast<int>(std::lround(seconds)), 1, 1800);
+        m_settings.setSettings(std::move(updated));
+        if (!m_settings.save()) {
+            m_settings.setSettings(previous);
+            DR_LOG_WARN("Could not persist the last replay duration; previous value retained");
+        } else {
+            emit lastReplayDurationChanged();
+        }
+    }
+    cancelSelectiveSave();
+    return true;
+#else
+    Q_UNUSED(seconds);
+    return false;
+#endif
+}
+
+QStringList Application::videoMonitorNames() const
+{
+    QStringList names;
+    for (const MonitorInfo& monitor : MonitorManager::enumerate()) {
+        const QString display = monitor.deviceName.section(QLatin1Char('\\'), -1);
+        names.append(QStringLiteral("%1 — %2 (%3×%4)%5")
+                         .arg(display, monitor.friendlyName)
+                         .arg(monitor.resolution.width()).arg(monitor.resolution.height())
+                         .arg(monitor.primary ? tr(" — primary") : QString()));
+    }
+    return names;
+}
+
+QStringList Application::videoMonitorIds() const
+{
+    QStringList ids;
+    for (const MonitorInfo& monitor : MonitorManager::enumerate()) ids.append(monitor.id);
+    return ids;
+}
+
+int Application::videoMonitorIndex() const
+{
+    const QStringList ids = videoMonitorIds();
+    const int index = ids.indexOf(m_settings.settings().video.monitorId);
+    return index < 0 ? 0 : index;
+}
+
+int Application::videoResolutionIndex() const
+{
+    const VideoSettings& video = m_settings.settings().video;
+    if (video.nativeResolution) return 0;
+    if (video.width == 1280 && video.height == 720) return 1;
+    if (video.width == 2560 && video.height == 1440) return 3;
+    return 2;
+}
+
+bool Application::canUseVideoResolution(int resolutionIndex, int monitorIndex) const
+{
+    if (resolutionIndex == 0) return true;
+    const QList<MonitorInfo> monitors = MonitorManager::enumerate();
+    const QStringList ids = videoMonitorIds();
+    if (ids.isEmpty()) return false;
+    const int idIndex = std::clamp(monitorIndex, 0, static_cast<int>(ids.size()) - 1);
+    MonitorInfo monitor;
+    if (!MonitorManager::resolve(ids.value(idIndex), monitors, &monitor)) return false;
+    const QSize requested = resolutionIndex == 1 ? QSize(1280, 720)
+        : resolutionIndex == 2 ? QSize(1920, 1080)
+        : resolutionIndex == 3 ? QSize(2560, 1440) : QSize();
+    return !requested.isEmpty() && requested.width() <= monitor.resolution.width()
+        && requested.height() <= monitor.resolution.height();
+}
+
+bool Application::setRecordingEnabled(bool enabled)
+{
+#ifdef DR_HAS_ENCODING
+    if (enabled == replayActive()) return true;
+    if (enabled) {
+        m_capture.setFrameCallback([this](const CaptureFrame& frame) { onCaptureFrame(frame); });
+        const bool ok = restartRecording();
+        emit replayStatsChanged();
+        return ok;
+    }
+    cancelSelectiveSave();
+    m_capture.stop();
+    {
+        std::lock_guard lock(m_replayMutex);
+        if (m_replay) { m_replay->stop(); delete m_replay; m_replay = nullptr; }
+    }
+    emit replayStatsChanged();
+    return true;
+#else
+    Q_UNUSED(enabled);
+    return false;
+#endif
+}
+
+bool Application::restartRecording()
+{
+#ifdef DR_HAS_ENCODING
+    m_capture.stop();
+    {
+        std::lock_guard lock(m_replayMutex);
+        if (m_replay) { m_replay->stop(); delete m_replay; m_replay = nullptr; }
+    }
+    startReplayEngine(m_settings.settings().video.monitorId);
+    QString error;
+    if (!m_replay || !m_replay->isRunning()
+        || !m_capture.start(m_settings.settings().video.monitorId, &error)) {
+        DR_LOG_WARN("Recording restart failed: {}", error.toStdString());
+        if (m_replay) m_replay->stop();
+        return false;
+    }
+#endif
+    return true;
+}
+
+bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex)
+{
+    const QStringList monitorIds = videoMonitorIds();
+    const int selectedMonitorIndex = monitorIds.indexOf(monitorId);
+    if (selectedMonitorIndex < 0 || !canUseVideoResolution(resolutionIndex, selectedMonitorIndex)) {
+        DR_LOG_WARN("Video settings rejected: resolution exceeds the selected display or selection is invalid");
+        return false;
+    }
+
+    AppSettings previous = m_settings.settings();
+    AppSettings updated = previous;
+    updated.video.monitorId = monitorId;
+    updated.video.nativeResolution = resolutionIndex == 0;
+    if (resolutionIndex == 1) { updated.video.width = 1280; updated.video.height = 720; }
+    else if (resolutionIndex == 3) { updated.video.width = 2560; updated.video.height = 1440; }
+    else { updated.video.width = 1920; updated.video.height = 1080; }
+    updated.video.rateControl = static_cast<RateControl>(std::clamp(rateControlIndex, 0, 2));
+    updated.video.fps = fps == 30 ? 30 : 60;
+    updated.video.bitrateMbps = std::clamp(bitrateMbps, 1, 200);
+    updated.video.encoder = static_cast<EncoderBackend>(std::clamp(encoderIndex, 0, 4));
+    if (updated.video.monitorId == previous.video.monitorId
+        && updated.video.nativeResolution == previous.video.nativeResolution
+        && updated.video.width == previous.video.width && updated.video.height == previous.video.height
+        && updated.video.rateControl == previous.video.rateControl
+        && updated.video.fps == previous.video.fps
+        && updated.video.bitrateMbps == previous.video.bitrateMbps
+        && updated.video.encoder == previous.video.encoder) {
+        return true;
+    }
+
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) {
+        m_settings.setSettings(previous);
+        DR_LOG_WARN("Video settings could not be saved");
+        return false;
+    }
+
+#ifdef DR_HAS_ENCODING
+    const bool wasRunning = m_replay != nullptr && m_replay->isRunning();
+    if (wasRunning) {
+        if (!restartRecording()) {
+            m_settings.setSettings(previous);
+            if (!m_settings.save()) DR_LOG_WARN("Could not persist restored video settings");
+            if (!restartRecording()) DR_LOG_WARN("Previous video configuration could not restart");
+            emit videoSettingsChanged();
+            emit replayStatsChanged();
+            return false;
+        }
+        DR_LOG_INFO("Replay buffer restarted to apply video settings");
+    }
+#endif
+    emit videoSettingsChanged();
+    emit replayStatsChanged();
+    return true;
+}
+
+bool Application::applyReplayBufferSettings(int durationSeconds, int memoryLimitMiB)
+{
+    AppSettings previous = m_settings.settings();
+    AppSettings updated = previous;
+    updated.replayBuffer.maxDurationSeconds = std::clamp(durationSeconds, 5, 1800);
+    updated.replayBuffer.memoryLimitMiB = std::clamp(memoryLimitMiB, 128, 32768);
+    if (updated.replayBuffer.maxDurationSeconds == previous.replayBuffer.maxDurationSeconds
+        && updated.replayBuffer.memoryLimitMiB == previous.replayBuffer.memoryLimitMiB) {
+        return true;
+    }
+
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) {
+        m_settings.setSettings(previous);
+        DR_LOG_WARN("Replay buffer settings could not be saved");
+        return false;
+    }
+
+    bool wasRunning = false;
+#ifdef DR_HAS_ENCODING
+    wasRunning = m_replay != nullptr && m_replay->isRunning();
+    if (wasRunning) {
+        m_capture.stop();
+        {
+            std::lock_guard lock(m_replayMutex);
+            if (m_replay != nullptr) {
+                m_replay->stop();
+                delete m_replay;
+                m_replay = nullptr;
+            }
+        }
+        startReplayEngine(m_settings.settings().video.monitorId);
+        QString captureError;
+        if (!m_capture.start(m_settings.settings().video.monitorId, &captureError)) {
+            DR_LOG_WARN("Capture could not restart after buffer settings change: {}",
+                        captureError.toStdString());
+            emit replayBufferSettingsChanged();
+            emit replayStatsChanged();
+            return false;
+        }
+        if (m_replay == nullptr || !m_replay->isRunning()) {
+            emit replayBufferSettingsChanged();
+            emit replayStatsChanged();
+            return false;
+        }
+        DR_LOG_INFO("Replay buffer restarted to apply buffer settings");
+    }
+#endif
+    emit replayBufferSettingsChanged();
+    emit replayStatsChanged();
+    return true;
+}
+
+void Application::toggleReplayBuffer()
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay != nullptr && m_replay->isRunning()) {
+        m_capture.stop();
+        m_replay->stop();
+        delete m_replay;
+        m_replay = nullptr;
+        DR_LOG_INFO("Replay buffer stopped from the tray menu");
+    } else {
+        startReplayEngine(m_settings.settings().video.monitorId);
+        QString captureError;
+        if (!m_capture.start(m_settings.settings().video.monitorId, &captureError)) {
+            DR_LOG_WARN("Screen capture could not restart: {}", captureError.toStdString());
+        }
+    }
+    emit replayStatsChanged();
+#else
+    DR_LOG_WARN("Replay buffer toggle is unavailable in this build");
+#endif
+}
+
+void Application::openReplayFolder()
+{
+    QDir directory(m_outputDirectory);
+    if (!directory.exists()) {
+        directory.mkpath(QStringLiteral("."));
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(m_outputDirectory));
+}
+
+bool Application::setLanguage(const QString& language)
+{
+    if (language != QStringLiteral("system") && language != QStringLiteral("english") && language != QStringLiteral("russian")) return false;
+    AppSettings updated = m_settings.settings();
+    updated.general.language = languageFromString(language);
+    const AppSettings previous = m_settings.settings();
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) { m_settings.setSettings(previous); return false; }
+    emit languageChanged();
+    return true;
+}
+
+void Application::setTheme(const QString& mode)
+{
+    m_themeManager.setMode(mode);
+}
+
+bool Application::saveReplay(double seconds)
+{
+#ifdef DR_HAS_ENCODING
+    // The window shortcut, the global hook and the dialog can all observe the
+    // same physical key press. Ignore the duplicate instead of writing two
+    // files.
+    if (m_lastSaveRequest.isValid() && m_lastSaveRequest.elapsed() < 400) {
+        return true;
+    }
+    m_lastSaveRequest.restart();
+
+    if (m_replay == nullptr || !m_replay->isRunning() || !std::isfinite(seconds) || seconds <= 0.0) {
+        DR_LOG_WARN("Replay save requested while the buffer is not running");
+        emit replaySaveFinished(false, tr("The replay buffer is not running yet."), QString());
+        return false;
+    }
+    if (m_exporter == nullptr) {
+        emit replaySaveFinished(false, tr("The replay export queue is not available."), QString());
+        return false;
+    }
+
+    // Freeze the range now: interaction with the dialog or the time spent in
+    // the queue must not move the end of the clip.
+    std::vector<ReplayPacketPtr> packets;
+    VideoStreamInfo streamInfo;
+    std::vector<ReplayPacketPtr> audioPackets;
+    std::vector<ReplayPacketPtr> micPackets;
+    AudioStreamInfo audioInfo;
+    int64_t audioStartPts = 0;
+    QString error;
+    if (!m_replay->createSnapshotWithAudio(seconds, &packets, &streamInfo, &audioPackets,
+                                           &audioInfo, &audioStartPts, &error, &micPackets)) {
+        DR_LOG_WARN("Replay snapshot failed: {}", error.toStdString());
+        emit replaySaveFinished(false, tr("Snapshot failed: %1").arg(error), QString());
+        return false;
+    }
+
+    ReplayExportJob job;
+    job.packets = std::move(packets);
+    job.streamInfo = streamInfo;
+    job.audioPackets = std::move(audioPackets);
+    // Instant saves use the mixed track, playable by default.
+    job.audioInfo = audioInfo;
+    job.audioStartPts = audioStartPts;
+    job.requestedSeconds = seconds;
+    return enqueueReplay(std::move(job), QDateTime::currentDateTime());
+#else
+    Q_UNUSED(seconds);
+    emit replaySaveFinished(false, tr("This build has no video encoding support."), QString());
+    return false;
+#endif
+}
+
+#ifdef DR_HAS_ENCODING
+bool Application::enqueueReplay(ReplayExportJob job, const QDateTime& requestedAt)
+{
+    if (!m_exporter || job.packets.empty()) {
+        emit replaySaveFinished(false, tr("The replay export queue or snapshot is not available."), {});
+        return false;
+    }
+    const double actualSeconds = frozenReplayDuration(job);
+    const double seconds = job.requestedSeconds;
+    const StorageSettings& storage = m_settings.settings().storage;
+    job.outputDirectory = m_outputDirectory;
+    const quint64 required = estimatedReplayBytes(job);
+    const qint64 available = replayAvailableBytes(job.outputDirectory);
+    if (insufficientReplaySpace(available, required)) {
+        emit replaySaveFinished(false, replayInsufficientSpaceMessage(available, required), {});
+        return false;
+    }
+    job.fileNameBase = replayFileNameBase(requestedAt, actualSeconds);
+    job.extension = toString(storage.container);
+    job.formatName = storage.container == ContainerFormat::Mkv
+        ? QStringLiteral("matroska") : QStringLiteral("mp4");
+    const QString baseName = job.fileNameBase;
+    const QString extension = job.extension;
+    const quint64 id = m_exporter->enqueue(std::move(job));
+    if (id == 0) {
+        emit replaySaveFinished(
+            false, tr("The export queue is full. Try again when the current save finishes."),
+            QString());
+        return false;
+    }
+
+    DR_LOG_INFO("Replay export queued: id={}, requested={:.1f} s, available={:.1f} s, name={}.{}",
+                id, seconds, actualSeconds, baseName.toStdString(), extension.toStdString());
+    return true;
+}
+#endif
+
+void Application::persistTheme()
+{
+    AppSettings updated = m_settings.settings();
+    if (updated.general.theme == m_themeManager.themeMode()) {
+        return;
+    }
+    updated.general.theme = m_themeManager.themeMode();
+    m_settings.setSettings(updated);
+
+    if (!m_settings.save()) {
+        for (const QString& warning : m_settings.warnings()) {
+            DR_LOG_ERROR("Failed to persist theme: {}", warning.toStdString());
+        }
+    } else {
+        DR_LOG_INFO("Theme changed to {}", m_themeManager.mode().toStdString());
+    }
+}
+
+void Application::openSettingsFolder()
+{
+    const QFileInfo info(m_settings.filePath());
+    QDir().mkpath(info.absolutePath());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(info.absolutePath()));
+}
+
+void Application::openLogFolder()
+{
+    const QString path = logging::currentFile();
+    if (path.isEmpty()) {
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
+void Application::openOutputFolder()
+{
+    QDir directory(m_outputDirectory);
+    if (!directory.exists() && !directory.mkpath(QStringLiteral("."))) {
+        DR_LOG_ERROR("Cannot create replay output directory: {}", m_outputDirectory.toStdString());
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(m_outputDirectory));
+}
+
+}  // namespace dr

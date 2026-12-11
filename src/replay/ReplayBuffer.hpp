@@ -1,0 +1,83 @@
+#pragma once
+
+#include <QString>
+
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+struct AVPacket;
+
+namespace dr {
+
+// Immutable encoded packet kept in RAM. The AVPacket owns its data buffer and is
+// freed when the last shared reference goes away.
+struct ReplayPacket {
+    AVPacket* packet = nullptr;
+    int64_t captureTimeNs = 0;
+    uint64_t sessionId = 0;
+    bool keyframe = false;
+    size_t memoryBytes = 0;
+
+    ReplayPacket() = default;
+    ~ReplayPacket();
+    ReplayPacket(const ReplayPacket&) = delete;
+    ReplayPacket& operator=(const ReplayPacket&) = delete;
+};
+
+using ReplayPacketPtr = std::shared_ptr<const ReplayPacket>;
+
+struct ReplayBufferStats {
+    size_t packetCount = 0;
+    size_t memoryBytes = 0;
+    size_t gopCount = 0;
+    double durationSeconds = 0.0;
+    int64_t firstPts = 0;
+    int64_t lastPts = 0;
+    uint64_t evictedPackets = 0;
+};
+
+// Thread-safe ring of encoded packets. Packets are only evicted in complete GOPs
+// so the oldest retained packet is always independently decodable. At least one
+// GOP is always kept, even when it exceeds the configured limits.
+class ReplayBuffer {
+public:
+    // timeBase is the packet time base (for example 1/30). When gopAligned is
+    // false (audio), packets are evicted one by one and snapshots may start at
+    // any packet, because audio packets have no keyframe dependency.
+    explicit ReplayBuffer(int timeBaseNum = 1, int timeBaseDen = 30, bool gopAligned = true);
+
+    void push(const AVPacket& packet, int64_t captureTimeNs, uint64_t sessionId);
+    void clear();
+
+    // Drops the oldest complete GOPs until both limits are satisfied. For a
+    // non-GOP-aligned buffer it drops individual packets.
+    void trim(double maxDurationSeconds, size_t maxMemoryBytes);
+
+    // Returns a decodable range covering at least the requested duration. The
+    // range always starts with a keyframe and never copies packet payloads.
+    std::vector<ReplayPacketPtr> snapshotLastSeconds(double seconds) const;
+
+    // Audio variant: returns the newest session's packets whose PTS is at or
+    // after the given tick.
+    std::vector<ReplayPacketPtr> snapshotFromPts(int64_t pts) const;
+
+    ReplayBufferStats stats() const;
+
+private:
+    double durationSecondsLocked() const;
+    size_t secondKeyframeIndexLocked() const;
+    void evictFirstGopLocked();
+
+    mutable std::mutex m_mutex;
+    std::deque<ReplayPacketPtr> m_packets;
+    size_t m_memoryBytes = 0;
+    uint64_t m_evicted = 0;
+    int m_timeBaseNum = 1;
+    int m_timeBaseDen = 30;
+    bool m_gopAligned = true;
+};
+
+}  // namespace dr

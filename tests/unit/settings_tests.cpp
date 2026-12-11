@@ -1,0 +1,312 @@
+#include <gtest/gtest.h>
+
+#include "settings/AppSettings.hpp"
+#include "settings/SettingsManager.hpp"
+#include "settings/SettingsMigration.hpp"
+#include "settings/SettingsValidator.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+
+using namespace dr;
+
+namespace {
+
+void expectSameSettings(const AppSettings& actual, const AppSettings& expected)
+{
+    EXPECT_EQ(actual.general.theme, expected.general.theme);
+    EXPECT_EQ(actual.general.language, expected.general.language);
+    EXPECT_EQ(actual.general.autostart, expected.general.autostart);
+    EXPECT_EQ(actual.general.startMinimized, expected.general.startMinimized);
+    EXPECT_EQ(actual.general.closeToTray, expected.general.closeToTray);
+    EXPECT_EQ(actual.general.autoEnableReplayBuffer, expected.general.autoEnableReplayBuffer);
+
+    EXPECT_EQ(actual.replayBuffer.maxDurationSeconds, expected.replayBuffer.maxDurationSeconds);
+    EXPECT_EQ(actual.replayBuffer.memoryLimitMiB, expected.replayBuffer.memoryLimitMiB);
+    EXPECT_EQ(actual.replayBuffer.gopSeconds, expected.replayBuffer.gopSeconds);
+
+    EXPECT_EQ(actual.hotkeys.instantSave, expected.hotkeys.instantSave);
+    EXPECT_EQ(actual.hotkeys.selectiveSave, expected.hotkeys.selectiveSave);
+
+    EXPECT_EQ(actual.instantSave.durationSeconds, expected.instantSave.durationSeconds);
+    EXPECT_EQ(actual.selectiveSave.presetsSeconds, expected.selectiveSave.presetsSeconds);
+    EXPECT_EQ(actual.selectiveSave.menuTimeoutSeconds, expected.selectiveSave.menuTimeoutSeconds);
+    EXPECT_EQ(actual.selectiveSave.requireConfirmation, expected.selectiveSave.requireConfirmation);
+
+    EXPECT_EQ(actual.video.backend, expected.video.backend);
+    EXPECT_EQ(actual.video.width, expected.video.width);
+    EXPECT_EQ(actual.video.height, expected.video.height);
+    EXPECT_EQ(actual.video.fps, expected.video.fps);
+    EXPECT_EQ(actual.video.codec, expected.video.codec);
+    EXPECT_EQ(actual.video.encoder, expected.video.encoder);
+    EXPECT_EQ(actual.video.bitrateMbps, expected.video.bitrateMbps);
+    EXPECT_EQ(actual.video.keyframeIntervalSeconds, expected.video.keyframeIntervalSeconds);
+    EXPECT_EQ(actual.video.captureCursor, expected.video.captureCursor);
+
+    EXPECT_EQ(actual.audio.systemAudioEnabled, expected.audio.systemAudioEnabled);
+    EXPECT_EQ(actual.audio.sampleRate, expected.audio.sampleRate);
+    EXPECT_EQ(actual.audio.bitrateKbps, expected.audio.bitrateKbps);
+    EXPECT_EQ(actual.audio.microphoneEnabled, expected.audio.microphoneEnabled);
+
+    EXPECT_EQ(actual.storage.container, expected.storage.container);
+    EXPECT_EQ(actual.storage.minFreeSpaceMiB, expected.storage.minFreeSpaceMiB);
+
+    EXPECT_EQ(actual.notifications.visualEnabled, expected.notifications.visualEnabled);
+    EXPECT_EQ(actual.notifications.durationMs, expected.notifications.durationMs);
+    EXPECT_EQ(actual.notifications.position, expected.notifications.position);
+}
+
+}  // namespace
+
+TEST(AppSettingsTest, DefaultsMatchSpecification)
+{
+    const AppSettings settings = defaultSettings();
+
+    EXPECT_EQ(settings.general.theme, ThemeMode::Dark);
+    EXPECT_TRUE(settings.general.startMinimized);
+    EXPECT_TRUE(settings.general.closeToTray);
+    EXPECT_FALSE(settings.general.autostart);
+
+    EXPECT_EQ(settings.replayBuffer.maxDurationSeconds, 605);
+    EXPECT_EQ(settings.replayBuffer.memoryLimitMiB, 2048);
+    EXPECT_EQ(settings.replayBuffer.gopSeconds, 2);
+
+    EXPECT_EQ(settings.hotkeys.instantSave, QStringLiteral("Alt+F10"));
+    EXPECT_EQ(settings.hotkeys.selectiveSave, QStringLiteral("Alt+F11"));
+    EXPECT_EQ(settings.instantSave.durationSeconds, 60);
+
+    EXPECT_EQ(settings.selectiveSave.presetsSeconds, (QList<int>{60, 180, 300, 600}));
+    EXPECT_EQ(settings.selectiveSave.menuTimeoutSeconds, 30);
+
+    EXPECT_EQ(settings.video.backend, CaptureBackend::Dxgi);
+    EXPECT_EQ(settings.video.width, 1920);
+    EXPECT_EQ(settings.video.height, 1080);
+    EXPECT_EQ(settings.video.fps, 60);
+    EXPECT_EQ(settings.video.codec, VideoCodec::H264);
+    EXPECT_EQ(settings.video.encoder, EncoderBackend::Auto);
+    EXPECT_EQ(settings.video.rateControl, RateControl::Cbr);
+    EXPECT_EQ(settings.video.bitrateMbps, 20);
+    EXPECT_TRUE(settings.video.captureCursor);
+
+    EXPECT_TRUE(settings.audio.systemAudioEnabled);
+    EXPECT_FALSE(settings.audio.microphoneEnabled);
+    EXPECT_EQ(settings.audio.sampleRate, 48000);
+    EXPECT_EQ(settings.audio.bitrateKbps, 192);
+
+    EXPECT_EQ(settings.storage.container, ContainerFormat::Mp4);
+    EXPECT_EQ(settings.storage.minFreeSpaceMiB, 1024);
+
+    EXPECT_TRUE(settings.notifications.visualEnabled);
+    EXPECT_TRUE(settings.notifications.soundEnabled);
+    EXPECT_EQ(settings.notifications.durationMs, 3000);
+    EXPECT_EQ(settings.notifications.position, NotificationPosition::TopRight);
+    EXPECT_FALSE(settings.notifications.showFileSize);
+    EXPECT_FALSE(settings.notifications.showFilename);
+}
+
+TEST(AppSettingsTest, JsonRoundTripPreservesValues)
+{
+    AppSettings origin = defaultSettings();
+    origin.general.theme = ThemeMode::Light;
+    origin.general.language = Language::Russian;
+    origin.selectiveSave.presetsSeconds = {30, 90, 240};
+    origin.video.codec = VideoCodec::Hevc;
+    origin.video.encoder = EncoderBackend::Nvenc;
+    origin.video.bitrateMbps = 35;
+    origin.audio.microphoneEnabled = true;
+    origin.audio.noiseSuppression = true;
+    origin.audio.echoCancellation = true;
+    origin.storage.container = ContainerFormat::Mkv;
+    origin.notifications.position = NotificationPosition::BottomLeft;
+    origin.notifications.showFilename = true;
+
+    const QJsonObject json = settingsToJson(origin);
+    EXPECT_EQ(SettingsMigration::schemaVersionOf(json), kCurrentSchemaVersion);
+
+    const AppSettings restored = settingsFromJson(json);
+    expectSameSettings(restored, origin);
+    EXPECT_TRUE(restored.audio.noiseSuppression);
+    EXPECT_TRUE(restored.audio.echoCancellation);
+}
+
+TEST(AppSettingsTest, InvalidValuesFallBackToDefaults)
+{
+    QJsonObject root;
+    QJsonObject video;
+    video.insert(QStringLiteral("codec"), QStringLiteral("vp9"));
+    video.insert(QStringLiteral("fps"), 120);
+    video.insert(QStringLiteral("bitrateMbps"), QStringLiteral("fast"));
+    video.insert(QStringLiteral("captureCursor"), QStringLiteral("yes"));
+    root.insert(QStringLiteral("video"), video);
+
+    const AppSettings parsed = settingsFromJson(root);
+    EXPECT_EQ(parsed.video.codec, VideoCodec::H264);
+    EXPECT_EQ(parsed.video.bitrateMbps, 20);
+    EXPECT_TRUE(parsed.video.captureCursor);
+
+    // Frame rate is syntactically valid but unsupported; the validator is the
+    // component that snaps it to a supported value.
+    EXPECT_EQ(parsed.video.fps, 120);
+    const auto validated = SettingsValidator::validate(parsed);
+    EXPECT_EQ(validated.settings.video.fps, 60);
+}
+
+TEST(SettingsValidatorTest, ClampsOutOfRangeValues)
+{
+    AppSettings input = defaultSettings();
+    input.replayBuffer.maxDurationSeconds = 99999;
+    input.replayBuffer.memoryLimitMiB = 10;
+    input.video.fps = 45;
+    input.video.bitrateMbps = 500;
+    input.notifications.durationMs = 100;
+    input.notifications.soundVolume = 150;
+
+    const auto result = SettingsValidator::validate(input);
+
+    EXPECT_TRUE(result.changed);
+    EXPECT_EQ(result.settings.replayBuffer.maxDurationSeconds, 1800);
+    EXPECT_EQ(result.settings.replayBuffer.memoryLimitMiB, 128);
+    EXPECT_EQ(result.settings.video.fps, 30);
+    EXPECT_EQ(result.settings.video.bitrateMbps, 200);
+    EXPECT_EQ(result.settings.notifications.durationMs, 1000);
+    EXPECT_EQ(result.settings.notifications.soundVolume, 100);
+    EXPECT_FALSE(result.warnings.isEmpty());
+}
+
+TEST(SettingsValidatorTest, DuplicateHotkeysAreRejected)
+{
+    AppSettings input = defaultSettings();
+    input.hotkeys.selectiveSave = input.hotkeys.instantSave;
+
+    const auto result = SettingsValidator::validate(input);
+    EXPECT_NE(result.settings.hotkeys.instantSave, result.settings.hotkeys.selectiveSave);
+}
+
+TEST(SettingsValidatorTest, MemoryEstimateMatchesSpecificationExample)
+{
+    // 20 Mbit/s video + 192 kbit/s audio over ten minutes is ~1514 MiB.
+    const double estimate = SettingsValidator::estimateBufferMemoryMiB(600, 20, 192);
+    EXPECT_NEAR(estimate, 1514.4, 0.1);
+}
+
+TEST(SettingsMigrationTest, AddsSchemaVersionToLegacyDocument)
+{
+    QStringList notes;
+    const QJsonObject migrated = SettingsMigration::migrate(QJsonObject{}, &notes);
+    EXPECT_EQ(SettingsMigration::schemaVersionOf(migrated), kCurrentSchemaVersion);
+    EXPECT_FALSE(notes.isEmpty());
+}
+
+TEST(SettingsMigrationTest, KeepsKnownValuesOfLegacyDocument)
+{
+    QJsonObject legacy;
+    QJsonObject general;
+    general.insert(QStringLiteral("theme"), QStringLiteral("light"));
+    legacy.insert(QStringLiteral("general"), general);
+
+    const QJsonObject migrated = SettingsMigration::migrate(legacy);
+    const AppSettings parsed = settingsFromJson(migrated);
+    EXPECT_EQ(parsed.general.theme, ThemeMode::Light);
+}
+
+TEST(SettingsMigrationTest, UpgradesLegacyHotkeysAndBufferLimit)
+{
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("schemaVersion"), 1);
+    QJsonObject hotkeys;
+    hotkeys.insert(QStringLiteral("instantSave"), QStringLiteral("Alt+F9"));
+    hotkeys.insert(QStringLiteral("selectiveSave"), QStringLiteral("Alt+F10"));
+    legacy.insert(QStringLiteral("hotkeys"), hotkeys);
+    QJsonObject buffer;
+    buffer.insert(QStringLiteral("maxDurationSeconds"), 600);
+    legacy.insert(QStringLiteral("replayBuffer"), buffer);
+
+    const QJsonObject migrated = SettingsMigration::migrate(legacy);
+    const AppSettings parsed = settingsFromJson(migrated);
+    EXPECT_EQ(parsed.hotkeys.instantSave, QStringLiteral("Alt+F10"));
+    EXPECT_EQ(parsed.hotkeys.selectiveSave, QStringLiteral("Alt+F11"));
+    EXPECT_EQ(parsed.replayBuffer.maxDurationSeconds, 605);
+}
+
+class SettingsManagerTest : public ::testing::Test {
+protected:
+    void SetUp() override { ASSERT_TRUE(m_temp.isValid()); }
+
+    QString filePath() const { return QDir(m_temp.path()).filePath(QStringLiteral("settings.json")); }
+
+    QTemporaryDir m_temp;
+};
+
+TEST_F(SettingsManagerTest, CreatesDefaultFileOnFirstLoad)
+{
+    SettingsManager manager(filePath());
+    ASSERT_TRUE(manager.load());
+    EXPECT_TRUE(QFile::exists(filePath()));
+
+    SettingsManager reloaded(filePath());
+    ASSERT_TRUE(reloaded.load());
+    expectSameSettings(reloaded.settings(), defaultSettings());
+}
+
+TEST_F(SettingsManagerTest, PersistsChanges)
+{
+    SettingsManager manager(filePath());
+    ASSERT_TRUE(manager.load());
+
+    AppSettings changed = manager.settings();
+    changed.general.theme = ThemeMode::Light;
+    changed.video.bitrateMbps = 35;
+    manager.setSettings(changed);
+    ASSERT_TRUE(manager.save());
+
+    SettingsManager reloaded(filePath());
+    ASSERT_TRUE(reloaded.load());
+    EXPECT_EQ(reloaded.settings().general.theme, ThemeMode::Light);
+    EXPECT_EQ(reloaded.settings().video.bitrateMbps, 35);
+}
+
+TEST_F(SettingsManagerTest, RecoversFromDamagedFile)
+{
+    {
+        QFile file(filePath());
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        file.write("{ this is not json");
+    }
+
+    SettingsManager manager(filePath());
+    ASSERT_TRUE(manager.load());
+    EXPECT_EQ(manager.settings().general.theme, ThemeMode::Dark);
+
+    const QStringList entries = QDir(m_temp.path()).entryList(QStringList{QStringLiteral("settings.json.corrupt-*")});
+    EXPECT_FALSE(entries.isEmpty());
+    EXPECT_TRUE(QFile::exists(filePath()));
+
+    bool sawDamageWarning = false;
+    for (const QString& warning : manager.warnings()) {
+        if (warning.contains(QStringLiteral("damaged"), Qt::CaseInsensitive)) {
+            sawDamageWarning = true;
+        }
+    }
+    EXPECT_TRUE(sawDamageWarning);
+}
+
+TEST_F(SettingsManagerTest, RepairsOutOfRangeValuesOnLoad)
+{
+    QJsonObject root = settingsToJson(defaultSettings());
+    QJsonObject video = root.value(QStringLiteral("video")).toObject();
+    video.insert(QStringLiteral("fps"), 45);
+    root.insert(QStringLiteral("video"), video);
+
+    {
+        QFile file(filePath());
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(root).toJson());
+    }
+
+    SettingsManager manager(filePath());
+    ASSERT_TRUE(manager.load());
+    EXPECT_EQ(manager.settings().video.fps, 30);
+    EXPECT_FALSE(manager.warnings().isEmpty());
+}

@@ -1,0 +1,1569 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: window
+    readonly property var t: themeManager.colors
+    property string currentPage: "Overview"
+
+    property string pendingPage: ""
+    function pageDirty() {
+        if (currentPage === "Audio/System") return audioScroll.hasChanges
+        if (currentPage === "Video") return mainScroll.videoFpsDraft !== app.videoFps || mainScroll.videoBitrateDraft !== app.videoBitrateMbps || mainScroll.videoEncoderDraft !== app.videoEncoderIndex || mainScroll.videoMonitorDraft !== app.videoMonitorIndex || mainScroll.videoResolutionDraft !== app.videoResolutionIndex || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
+        if (currentPage === "Replay/Buffer") return mainScroll.bufferDurationDraft !== app.replayConfiguredSeconds || mainScroll.bufferMemoryDraft !== app.replayMemoryLimitMiB
+        if (currentPage === "Settings/Hotkeys") return instantHotkeyInput.text !== app.instantSaveHotkey || selectiveHotkeyInput.text !== app.selectiveSaveHotkey
+        if (currentPage === "Settings/App") return notificationText.text !== app.notificationMessage
+        return false
+    }
+    function applyCurrentPage() {
+        if (currentPage === "Audio/System") return app.applyAudioSettings(audioScroll.draftDevice, audioScroll.draftEnabled, audioScroll.draftVolume, audioScroll.draftBitrate, audioScroll.draftMicDevice, audioScroll.draftMicEnabled, audioScroll.draftMicVolume, audioScroll.draftMergeAudio, audioScroll.draftNoise, audioScroll.draftEcho)
+        if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft)
+        if (currentPage === "Replay/Buffer") return app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft)
+        if (currentPage === "Settings/Hotkeys") return app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text)
+        if (currentPage === "Settings/App") return app.setNotificationSettings(notificationCorner.tokens[notificationCorner.currentIndex], notificationText.text, noticeDuration.checked, noticeFilename.checked, noticePath.checked, noticeReplace.checked)
+        return true
+    }
+    function discardCurrentPage() {
+        if (currentPage === "Audio/System") { audioScroll.draftDevice = app.audioOutputIndex; audioScroll.draftEnabled = app.systemAudioEnabled; audioScroll.draftVolume = app.audioVolume; audioScroll.draftBitrate = app.audioBitrateKbps; audioScroll.draftMicDevice = app.audioInputIndex; audioScroll.draftMicEnabled = app.microphoneEnabled; audioScroll.draftMicVolume = app.microphoneVolume; audioScroll.draftMergeAudio = app.mergeAudio; audioScroll.draftNoise = app.noiseSuppression; audioScroll.draftEcho = app.echoCancellation }
+        if (currentPage === "Video") { mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
+        if (currentPage === "Replay/Buffer") { mainScroll.bufferDurationDraft = app.replayConfiguredSeconds; mainScroll.bufferMemoryDraft = app.replayMemoryLimitMiB }
+        if (currentPage === "Settings/Hotkeys") { instantHotkeyInput.text = app.instantSaveHotkey; selectiveHotkeyInput.text = app.selectiveSaveHotkey }
+        if (currentPage === "Settings/App") notificationText.text = app.notificationMessage
+    }
+    Dialog {
+        id: unsavedDialog
+        anchors.centerIn: parent
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        width: Math.min(520, window.width - 40)
+        padding: 24
+        background: Rectangle { color: window.t.elevatedSurface; radius: 8; antialiasing: true; border.width: 1; border.color: window.t.borderColor }
+        contentItem: ColumnLayout {
+            spacing: 18
+            Label { text: qsTr("Unsaved changes"); color: window.t.textPrimary; font.pixelSize: 18; font.weight: Font.DemiBold }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 16
+                Label { text: "⚠"; color: "#d99800"; font.pixelSize: 32; Layout.alignment: Qt.AlignTop }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Label { Layout.fillWidth: true; text: qsTr("Save changes before leaving this page?"); color: window.t.textPrimary; wrapMode: Text.Wrap }
+                    Label { Layout.fillWidth: true; text: qsTr("If you don't save, changes on this page will be lost."); color: window.t.textSecondary; wrapMode: Text.Wrap }
+                }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 8
+                ActionButton { text: qsTr("Save"); prominent: true; onClicked: { if (window.applyCurrentPage()) { unsavedDialog.close(); window.currentPage = window.pendingPage } else toast.show(qsTr("Could not save settings"), false) } }
+                ActionButton { text: qsTr("Discard"); onClicked: { window.discardCurrentPage(); unsavedDialog.close(); window.currentPage = window.pendingPage } }
+            }
+        }
+    }
+    component ColorWheel: Canvas {
+                implicitWidth: 280; implicitHeight: 280
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.reset()
+                    const cx = width / 2, cy = height / 2, outer = width / 2 - 2, inner = outer * 0.24
+                    for (let ring = 0; ring < 8; ++ring) {
+                        const r0 = inner + (outer - inner) * ring / 8
+                        const r1 = inner + (outer - inner) * (ring + 1) / 8
+                        for (let sector = 0; sector < 48; ++sector) {
+                            const a0 = sector * 2 * Math.PI / 48, a1 = (sector + 1) * 2 * Math.PI / 48
+                            ctx.beginPath(); ctx.arc(cx, cy, r1, a0, a1); ctx.arc(cx, cy, r0, a1, a0, true); ctx.closePath()
+                            ctx.fillStyle = Qt.hsva(sector / 48, (ring + 1) / 8, 1 - ring * 0.025, 1)
+                            ctx.fill()
+                        }
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    function select(x, y) {
+                        const dx = x - width / 2, dy = y - height / 2
+                        const radius = Math.sqrt(dx * dx + dy * dy), outer = width / 2 - 2, inner = outer * 0.24
+                        if (radius < inner || radius > outer) return
+                        const hue = (Math.atan2(dy, dx) / (2 * Math.PI) + 1) % 1
+                        const ring = Math.min(7, Math.floor((radius - inner) / (outer - inner) * 8))
+                        themeManager.accent = Qt.hsva(Math.floor(hue * 48) / 48, (ring + 1) / 8, 1 - ring * 0.025, 1).toString()
+                    }
+                    onPressed: function(mouse) { select(mouse.x, mouse.y) }
+                    onPositionChanged: function(mouse) { if (pressed) select(mouse.x, mouse.y) }
+                }
+    }
+    function requestPage(page) {
+        if (page === currentPage) return
+        if (pageDirty()) { pendingPage = page; unsavedDialog.open() } else currentPage = page
+    }
+    function requestSave(seconds) {
+        if (!app.replayActive)
+            return
+        if (app.saveReplay(seconds))
+            toast.show(qsTr("Saving replay…"), true)
+    }
+
+    width: 1000
+    height: 720
+    minimumWidth: 760
+    minimumHeight: 540
+    visible: !startInBackground
+    onClosing: function(close) {
+        if (trayAvailable) {
+            close.accepted = false
+            window.hide()
+        }
+    }
+    title: qsTr("DesktopReplay")
+    color: t.windowBackground
+
+    // The Basic style ships a light palette. Mirroring the active theme into
+    // the inherited palette keeps labels, popups and dialogs readable in both
+    // light and dark modes.
+    palette.window: t.windowBackground
+    palette.windowText: t.textPrimary
+    palette.base: t.controlBackground
+    palette.alternateBase: t.surfaceBackground
+    palette.text: t.textPrimary
+    palette.button: t.controlBackground
+    palette.buttonText: t.textPrimary
+    palette.brightText: t.accentForeground
+    palette.highlight: t.accentColor
+    palette.highlightedText: t.accentForeground
+    palette.toolTipBase: t.elevatedSurface
+    palette.toolTipText: t.textPrimary
+    palette.placeholderText: t.textDisabled
+    palette.mid: t.borderColor
+    palette.dark: t.controlPressedBackground
+    palette.light: t.elevatedSurface
+    palette.midlight: t.controlHoverBackground
+
+    font.family: "Segoe UI Variable Text"
+    font.pixelSize: 14
+
+    // ---------------------------------------------------------------------
+    // Reusable pieces. These are intentionally local to the foundation shell;
+    // they move into ui/components when the full design system is built.
+    // ---------------------------------------------------------------------
+    function saveNotificationSettings() {
+        if (!app.setNotificationSettings(notificationCorner.tokens[notificationCorner.currentIndex], notificationText.text, noticeDuration.checked, noticeFilename.checked, noticePath.checked, noticeReplace.checked))
+            toast.show(qsTr("Could not save notification settings"), false)
+    }
+
+    component ThemedSwitch: Switch {
+        id: toggle
+        indicator: Rectangle {
+            implicitWidth: 42; implicitHeight: 24; radius: 12
+            color: toggle.checked ? window.t.accentColor : "#808080"
+            Rectangle {
+                width: 18; height: 18; radius: 9
+                x: toggle.checked ? parent.width - width - 3 : 3
+                anchors.verticalCenter: parent.verticalCenter
+                color: "white"
+            }
+        }
+    }
+
+    component ThemedTextField: TextField {
+        id: field
+        color: window.t.textPrimary
+        selectionColor: window.t.accentColor
+        selectedTextColor: window.t.accentForeground
+        background: Rectangle {
+            color: window.t.controlBackground
+            radius: 4
+            border.width: 1
+            border.color: field.activeFocus ? window.t.focusOutline : "#888888"
+        }
+    }
+
+    component ThemedSpinBox: SpinBox {
+        id: spin
+        leftInset: 0; rightInset: 0; topInset: 0; bottomInset: 0
+        implicitWidth: 150; implicitHeight: 40
+        leftPadding: 34; rightPadding: 34
+        contentItem: TextInput {
+            text: spin.displayText
+            color: window.t.textPrimary
+            selectionColor: window.t.accentColor
+            selectedTextColor: window.t.accentForeground
+            horizontalAlignment: TextInput.AlignHCenter
+            verticalAlignment: TextInput.AlignVCenter
+            readOnly: !spin.editable
+            validator: spin.validator
+            inputMethodHints: spin.inputMethodHints
+        }
+        down.indicator: Item {
+            x: 0; width: 34; height: spin.height
+            Text { anchors.centerIn: parent; text: "−"; color: window.t.textPrimary; font.pixelSize: 20 }
+        }
+        up.indicator: Item {
+            x: spin.width - width; width: 34; height: spin.height
+            Text { anchors.centerIn: parent; text: "+"; color: window.t.textPrimary; font.pixelSize: 20 }
+        }
+        background: Rectangle {
+            color: window.t.controlBackground
+            radius: 4
+            border.width: 1
+            border.color: spin.activeFocus ? window.t.focusOutline : (themeManager.mode === "dark" ? "#707070" : "#999999")
+        }
+    }
+
+    component ThemedSlider: Slider {
+        id: slider
+        implicitWidth: 180
+        implicitHeight: 32
+        background: Rectangle {
+            x: slider.leftPadding + slider.handle.width / 2
+            y: slider.topPadding + slider.availableHeight / 2 - height / 2
+            width: Math.max(0, slider.availableWidth - slider.handle.width)
+            height: 8
+            radius: 4
+            color: "#888888"
+            Rectangle { width: slider.position * parent.width; height: parent.height; radius: 4; color: window.t.accentColor }
+        }
+        handle: Rectangle {
+            x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
+            y: slider.topPadding + slider.availableHeight / 2 - height / 2
+            width: 18; height: 18; radius: 9
+            color: window.t.accentColor
+            border.width: 1
+            border.color: window.t.focusOutline
+        }
+    }
+
+    component ActionButton: Button {
+        id: control
+        property bool prominent: false
+        implicitHeight: 32
+        leftPadding: 12
+        rightPadding: 12
+        hoverEnabled: true
+        font.family: window.font.family
+        font.pixelSize: 13
+        contentItem: Text {
+            text: control.text
+            font: control.font
+            color: control.prominent ? window.t.accentForeground : window.t.textPrimary
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        background: Rectangle {
+            radius: 4
+            color: control.prominent
+                   ? (control.pressed ? Qt.darker(window.t.accentColor, 1.1)
+                                      : control.hovered ? window.t.accentHoverColor : window.t.accentColor)
+                   : (control.pressed ? window.t.controlPressedBackground
+                                      : control.hovered ? window.t.controlHoverBackground
+                                                        : window.t.controlBackground)
+            border.width: 1
+            border.color: control.activeFocus || control.prominent ? window.t.accentColor : "#888888"
+            opacity: control.enabled ? 1 : 0.6
+        }
+        focusPolicy: Qt.StrongFocus
+    }
+
+    component ThemedComboBox: ComboBox {
+        id: box
+        property int resolutionMonitorIndex: -1
+        implicitHeight: 32
+        font.pixelSize: 13
+
+        background: Rectangle {
+            radius: 4
+            color: box.hovered ? window.t.controlHoverBackground : window.t.controlBackground
+            border.width: 1
+            border.color: box.activeFocus ? window.t.focusOutline : window.t.borderColor
+        }
+        contentItem: Text {
+            leftPadding: 10
+            rightPadding: box.indicator.width + 8
+            text: box.displayText
+            color: window.t.textPrimary
+            font: box.font
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        indicator: Text {
+            x: box.width - width - 10
+            y: box.topPadding + (box.availableHeight - height) / 2
+            text: "\u25BE"
+            color: window.t.textSecondary
+        }
+        popup: Popup {
+            y: box.height + 4
+            width: box.width
+            implicitHeight: Math.min(contentItem.implicitHeight + 8, 240)
+            padding: 4
+            background: Rectangle {
+                color: window.t.elevatedSurface
+                radius: 4
+                border.width: 1
+                border.color: window.t.borderColor
+            }
+            contentItem: ListView {
+                clip: true
+                implicitHeight: contentHeight
+                model: box.delegateModel
+                currentIndex: box.highlightedIndex
+                ScrollIndicator.vertical: ScrollIndicator {}
+            }
+        }
+        delegate: ItemDelegate {
+            width: box.width - 8
+            text: modelData
+            enabled: box.resolutionMonitorIndex < 0
+                     || app.canUseVideoResolution(index, box.resolutionMonitorIndex)
+            highlighted: false
+            contentItem: Text {
+                leftPadding: 8
+                text: parent.text
+                color: parent.enabled ? window.t.textPrimary : window.t.textSecondary
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                radius: 3
+                color: parent.highlighted ? window.t.controlPressedBackground
+                                          : parent.hovered ? window.t.controlHoverBackground
+                                                           : "transparent"
+            }
+        }
+    }
+
+    component SettingRow: Item {        id: row
+        property string title
+        property string value
+        property string description
+        default property alias content: host.data
+        Layout.fillWidth: true
+        implicitHeight: Math.max(56, textColumn.implicitHeight + 20)
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 4
+            anchors.rightMargin: 4
+            spacing: 16
+
+            ColumnLayout {
+                id: textColumn
+                Layout.fillWidth: true
+                spacing: 2
+                Label {
+                    Layout.fillWidth: true
+                    text: row.title
+                    color: window.t.textPrimary
+                    font.pixelSize: 14
+                    elide: Text.ElideRight
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: row.value.length > 0 ? row.value : row.description
+                    visible: text.length > 0
+                    color: window.t.textSecondary
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    elide: row.value.length > 0 && row.description.length === 0 ? Text.ElideMiddle : Text.ElideNone
+                }
+            }
+
+            Item {
+                id: host
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: childrenRect.width
+                implicitHeight: childrenRect.height
+            }
+        }
+    }
+
+    component Panel: Rectangle {
+        id: panel
+        property string heading
+        default property alias content: body.data
+        Layout.fillWidth: true
+        implicitHeight: layout.implicitHeight + 32
+        radius: 8
+        color: window.t.surfaceBackground
+        border.width: 1
+        border.color: window.t.borderColor
+
+        ColumnLayout {
+            id: layout
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 16
+            spacing: 8
+
+            Label {
+                visible: panel.heading.length > 0
+                text: panel.heading
+                color: window.t.textPrimary
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+            Rectangle {
+                visible: panel.heading.length > 0
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
+                height: 1
+                color: window.t.dividerColor
+            }
+            ColumnLayout {
+                id: body
+                Layout.fillWidth: true
+                spacing: 0
+            }
+        }
+    }
+
+
+    function durationLabel(seconds) {
+        return seconds >= 60 && seconds % 60 === 0
+            ? qsTr("%1 min").arg(seconds / 60) : qsTr("%1 s").arg(seconds)
+    }
+
+    component PresetEditor: ColumnLayout {
+        id: editor
+        Layout.fillWidth: true
+        spacing: 10
+        onVisibleChanged: {
+            if (visible) {
+                presetInput.text = app.replayPresets.join(", ")
+                presetResult.text = ""
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            text: qsTr("Up to 12 presets, in seconds, separated by commas. Range: 1–1800.")
+            color: window.t.textSecondary
+            wrapMode: Text.Wrap
+        }
+        ThemedTextField {
+            id: presetInput
+            Layout.fillWidth: true
+            text: app.replayPresets.join(", ")
+            selectByMouse: true
+            Accessible.name: qsTr("Replay presets in seconds")
+        }
+        Label {
+            id: presetResult
+            Layout.fillWidth: true
+            visible: text.length > 0
+            color: window.t.textSecondary
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            ActionButton {
+                text: qsTr("Save presets")
+                prominent: true
+                onClicked: {
+                    const error = app.applyReplayPresets(presetInput.text)
+                    presetResult.text = error.length ? error : qsTr("Presets saved")
+                    if (!error.length) presetInput.text = app.replayPresets.join(", ")
+                }
+            }
+            ActionButton {
+                text: qsTr("Reset fields")
+                onClicked: {
+                    presetInput.text = app.replayPresets.join(", ")
+                    presetResult.text = ""
+                }
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: app.instantSaveHotkey
+        context: Qt.WindowShortcut
+        enabled: app.replayActive && !app.instantHotkeyActive
+        onActivated: app.saveInstantReplay()
+    }
+    Shortcut {
+        sequence: app.selectiveSaveHotkey
+        context: Qt.WindowShortcut
+        enabled: app.replayActive && !app.selectiveHotkeyActive
+        onActivated: app.requestSelectiveSave()
+    }
+
+    Dialog {
+        id: durationDialog
+        title: qsTr("Save a replay")
+        modal: true
+        parent: Overlay.overlay
+        width: Math.min(480, window.width - 40)
+        x: Math.round((parent.width - width) / 2)
+        y: Math.round((parent.height - height) / 2)
+        padding: 20
+        property string mode: "preset"
+        property real presetSeconds: 60
+        property bool editPresets: false
+        readonly property real selectedSeconds: mode === "entire" ? app.selectiveSaveSeconds
+                                                : mode === "custom" ? Number(customSeconds.text) : presetSeconds
+        readonly property bool validSelection: selectedSeconds > 0
+                                               && (mode !== "custom" || customSeconds.acceptableInput)
+        onOpened: {
+            editPresets = false
+            includeMicrophone.checked = true
+            const selected = app.initialReplayDuration()
+            presetSeconds = selected
+            customSeconds.text = String(selected)
+            mode = app.replayPresets.indexOf(selected) < 0 ? "custom" : "preset"
+            selectionScroll.forceActiveFocus()
+        }
+        onClosed: app.cancelSelectiveSave()
+        function saveSelection() {
+            if (validSelection && app.saveSelectiveReplay(selectedSeconds, includeMicrophone.checked)) {
+                toast.show(qsTr("Saving replay…"), true)
+                close()
+            }
+        }
+        function editingText() {
+            let item = window.activeFocusItem
+            while (item) {
+                if (item instanceof TextInput || item instanceof TextEdit) return true
+                item = item.parent
+            }
+            return false
+        }
+        Repeater {
+            model: Math.min(10, app.replayPresets.length)
+            Item {
+                required property int index
+                Shortcut {
+                    sequence: String((index + 1) % 10)
+                    context: Qt.WindowShortcut
+                    autoRepeat: false
+                    enabled: durationDialog.visible && !durationDialog.editPresets && !durationDialog.editingText()
+                    onActivated: {
+                        durationDialog.presetSeconds = app.replayPresets[index]
+                        durationDialog.mode = "preset"
+                    }
+                }
+            }
+        }
+        background: Rectangle {
+            color: window.t.surfaceBackground
+            radius: 12
+            border.color: window.t.borderColor
+        }
+        header: Label {
+            text: durationDialog.title
+            color: window.t.textPrimary
+            font.pixelSize: 22
+            font.weight: Font.DemiBold
+            padding: 20
+            bottomPadding: 4
+        }
+        contentItem: ScrollView {
+            id: selectionScroll
+            implicitHeight: Math.min(selectionContent.implicitHeight, window.height - 190)
+            clip: true
+            contentWidth: availableWidth
+            focus: true
+            ColumnLayout {
+                id: selectionContent
+                width: selectionScroll.availableWidth
+                spacing: 14
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("%1 s available · end fixed at menu opening").arg(app.selectiveSaveSeconds.toFixed(1))
+                    color: window.t.textSecondary
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    text: qsTr("Quick durations · press 1–9 (0 selects preset 10)")
+                    color: window.t.textPrimary
+                    font.weight: Font.DemiBold
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: childrenRect.height
+                    spacing: 8
+                    Repeater {
+                        model: app.replayPresets
+                        ActionButton {
+                            required property int modelData
+                            text: window.durationLabel(modelData)
+                            prominent: durationDialog.mode === "preset" && durationDialog.presetSeconds === modelData
+                            onClicked: {
+                                durationDialog.mode = "preset"
+                                durationDialog.presetSeconds = modelData
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: app.customDurationEnabled
+                    RadioButton {
+                        text: qsTr("Custom")
+                        checked: durationDialog.mode === "custom"
+                        onClicked: { durationDialog.mode = "custom"; customSeconds.forceActiveFocus() }
+                    }
+                    ThemedTextField {
+                        id: customSeconds
+                        Layout.fillWidth: true
+                        validator: IntValidator { bottom: 1; top: 1800 }
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        selectByMouse: true
+                        Accessible.name: qsTr("Custom duration in seconds")
+                        onTextEdited: durationDialog.mode = "custom"
+                        onActiveFocusChanged: if (activeFocus) durationDialog.mode = "custom"
+                        Keys.onReturnPressed: durationDialog.saveSelection()
+                        Keys.onEnterPressed: durationDialog.saveSelection()
+                    }
+                    Label { text: qsTr("seconds"); color: window.t.textSecondary }
+                }
+                RadioButton {
+                    visible: app.entireBufferEnabled
+                    text: qsTr("Entire available clip (%1 s)").arg(app.selectiveSaveSeconds.toFixed(1))
+                    checked: durationDialog.mode === "entire"
+                    onClicked: durationDialog.mode = "entire"
+                }
+                Label {
+                    Layout.fillWidth: true
+                    color: window.t.textSecondary
+                    wrapMode: Text.Wrap
+                    text: !durationDialog.validSelection ? qsTr("Enter a whole number from 1 to 1800 seconds.")
+                          : durationDialog.selectedSeconds > app.selectiveSaveSeconds
+                          ? qsTr("The buffer is shorter. All %1 available seconds will be saved.").arg(app.selectiveSaveSeconds.toFixed(1))
+                          : qsTr("The start may extend to the previous keyframe. Time spent in this menu is excluded.")
+                }
+                ActionButton {
+                    text: durationDialog.editPresets ? qsTr("Hide preset editor") : qsTr("Edit presets")
+                    onClicked: durationDialog.editPresets = !durationDialog.editPresets
+                }
+                PresetEditor { visible: durationDialog.editPresets }
+                CheckBox {
+                    id: includeMicrophone
+                    text: qsTr("Include microphone")
+                    enabled: !app.mergeAudio && app.microphoneEnabled
+                    checked: true
+                    contentItem: Text {
+                        text: includeMicrophone.text
+                        color: includeMicrophone.enabled ? window.t.textPrimary : window.t.textDisabled
+                        leftPadding: includeMicrophone.indicator.width + includeMicrophone.spacing
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: app.mergeAudio && app.microphoneEnabled
+                    text: qsTr("To save without the microphone, turn off audio merging.")
+                    color: "#e87937"
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+        footer: RowLayout {
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            ActionButton { text: qsTr("Cancel"); onClicked: durationDialog.reject() }
+            ActionButton {
+                id: saveSelectionButton
+                text: qsTr("Save clip")
+                prominent: true
+                enabled: durationDialog.validSelection
+                onClicked: durationDialog.saveSelection()
+            }
+            Item { implicitWidth: 12 }
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+        Rectangle {
+            Layout.preferredWidth: 190
+            Layout.fillHeight: true
+            color: t.navigationBackground
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 16
+                spacing: 8
+                Label {
+                    text: "DesktopReplay"
+                    color: t.textPrimary
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                    Layout.topMargin: 12
+                    Layout.bottomMargin: 24
+                }
+                Repeater {
+                    model: [
+                        {id: "Overview", title: qsTr("Overview")},
+                        {id: "Video", title: qsTr("Video")},
+                        {id: "Replay/Export", title: qsTr("Save replays")}, 
+                        {id: "Replay/Buffer", title: qsTr("Replay buffer")},
+                        {id: "Audio/System", title: qsTr("Audio")},
+                        {id: "Settings/Hotkeys", title: qsTr("Hotkeys")},
+                        {id: "Settings/App", title: qsTr("Application")}
+                    ]
+                    ItemDelegate {
+                        id: nav
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 42
+                        text: modelData.title
+                        highlighted: window.currentPage === modelData.id
+                        contentItem: Text {
+                            text: nav.text
+                            color: window.t.textPrimary
+                            font.pixelSize: 14
+                            font.weight: nav.highlighted ? Font.DemiBold : Font.Normal
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 6
+                            color: nav.highlighted ? window.t.controlPressedBackground
+                                                  : nav.hovered ? window.t.controlHoverBackground : "transparent"
+                            Rectangle {
+                                visible: nav.highlighted
+                                width: 3; height: 18; radius: 2
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: window.t.accentColor
+                            }
+                        }
+                        onClicked: window.requestPage(modelData.id)
+                    }
+                }
+                Item { Layout.fillHeight: true }
+                Label {
+                    text: app.replayActive ? qsTr("●  Recording") : qsTr("●  Buffer inactive")
+                    color: app.replayActive ? t.successColor : t.textSecondary
+                    font.pixelSize: 12
+                }
+                Label { text: "v" + app.version; color: t.textDisabled; font.pixelSize: 12 }
+            }
+        }
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            ScrollView {
+                id: mainScroll
+                property int bufferDurationDraft: app.replayConfiguredSeconds
+                property int bufferMemoryDraft: app.replayMemoryLimitMiB
+                property int videoFpsDraft: app.videoFps
+                property int videoBitrateDraft: app.videoBitrateMbps
+                property int videoEncoderDraft: app.videoEncoderIndex
+                property int videoMonitorDraft: app.videoMonitorIndex
+                property int videoResolutionDraft: app.videoResolutionIndex
+                property int videoRateControlDraft: app.videoRateControlIndex
+                onVisibleChanged: if (visible) {
+                    bufferDurationDraft = app.replayConfiguredSeconds
+                    bufferMemoryDraft = app.replayMemoryLimitMiB
+                    videoFpsDraft = app.videoFps
+                    videoBitrateDraft = app.videoBitrateMbps
+                    videoEncoderDraft = app.videoEncoderIndex
+                    videoMonitorDraft = app.videoMonitorIndex
+                    videoResolutionDraft = app.videoResolutionIndex
+                    videoRateControlDraft = app.videoRateControlIndex
+                }
+                anchors.fill: parent
+                visible: window.currentPage !== "Audio/System" && window.currentPage !== "Settings/Hotkeys"
+                clip: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: Math.min(800, mainScroll.availableWidth - 48)
+                    x: 24; y: 24
+                    spacing: 18
+                    Label {
+                        text: window.currentPage === "Overview" ? qsTr("Overview")
+                              : window.currentPage === "Video" ? qsTr("Video")
+                              : window.currentPage === "Replay/Export" ? qsTr("Save replays")
+                              : window.currentPage === "Replay/Buffer" ? qsTr("Replay buffer") : qsTr("Application")
+                        color: t.textPrimary
+                        font.pixelSize: 28
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: window.currentPage === "Overview" ? qsTr("Your recent desktop activity, ready to save.")
+                              : window.currentPage === "Video" ? qsTr("Configure capture frame rate and encoding performance.")
+                              : window.currentPage === "Replay/Export" ? qsTr("Choose clip lengths and find your saved recordings.")
+                              : window.currentPage === "Replay/Buffer" ? qsTr("Set the in-memory history and its hard memory limit.")
+                              : qsTr("Appearance, version and diagnostics.")
+                        color: t.textSecondary
+                        wrapMode: Text.Wrap
+                    }
+                    Panel {
+                        visible: window.currentPage === "Overview"
+                        heading: app.replayActive ? qsTr("Recording to memory") : qsTr("Replay buffer inactive")
+                        SettingRow { title: qsTr("Available history"); value: app.replayBufferSeconds.toFixed(1) + qsTr(" seconds") }
+                        SettingRow { title: qsTr("Memory used"); value: app.replayMemoryMiB.toFixed(1) + " MiB" }
+                        SettingRow { title: qsTr("System audio"); value: app.audioActive ? app.audioDevice : qsTr("Not recording") }
+                        SettingRow { title: qsTr("Microphone"); value: app.microphoneActive ? app.microphoneDevice : qsTr("Not recording") }
+                        Label { Layout.fillWidth: true; visible: app.replayError.length > 0; text: app.replayError; color: t.errorColor; wrapMode: Text.Wrap }
+                        SettingRow {
+                            title: qsTr("Instant save duration (seconds)")
+                            ThemedSpinBox { from: 1; to: 1800; editable: true; value: app.instantSaveSeconds; onValueModified: if (!app.setInstantSaveSeconds(value)) toast.show(qsTr("Could not save settings"), false) }
+                        }
+                        RowLayout {
+                            Layout.topMargin: 12
+                            ActionButton {
+                                text: qsTr("Save %1").arg(window.durationLabel(app.instantSaveSeconds))
+                                prominent: true
+                                enabled: app.replayActive
+                                onClicked: window.requestSave(app.instantSaveSeconds)
+                            }
+                            ActionButton { text: qsTr("Choose duration…"); enabled: app.replayActive; onClicked: app.requestSelectiveSave() }
+                        }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Overview"
+                        heading: qsTr("Capture status")
+                        SettingRow { title: qsTr("Monitor"); value: app.captureMonitor }
+                        SettingRow { title: qsTr("Resolution / encoder"); value: app.captureResolution + " / " + app.replayEncoder }
+                        SettingRow { title: qsTr("Capture"); value: app.captureState + " · " + app.captureFps.toFixed(1) + " fps"; description: app.captureError }
+                        SettingRow { title: qsTr("Export queue"); value: app.replayPendingExports ? qsTr("%1 pending").arg(app.replayPendingExports) : qsTr("No pending exports") }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Replay/Export"
+                        heading: qsTr("Clip lengths")
+                        SettingRow {
+                            title: qsTr("Selective save")
+                            description: qsTr("%1 opens a menu and fixes the clip end immediately.").arg(app.selectiveSaveHotkey)
+                            ActionButton { text: qsTr("Choose duration…"); enabled: app.replayActive; onClicked: app.requestSelectiveSave() }
+                        }
+                        SettingRow { title: qsTr("Instant save"); value: window.durationLabel(app.instantSaveSeconds) + " · " + app.instantSaveHotkey }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Replay/Export"
+                        heading: qsTr("Duration presets")
+                        PresetEditor { }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Replay/Export"
+                        heading: qsTr("Saved recordings")
+                        SettingRow {
+                            title: qsTr("File format")
+                            ThemedComboBox {
+                                model: ["MP4", "MKV"]
+                                currentIndex: app.outputFormat
+                                onActivated: function(index) {
+                                    if (!app.setOutputFormat(index)) {
+                                        currentIndex = app.outputFormat
+                                        toast.show(qsTr("Could not save settings"), false)
+                                    }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Destination")
+                            value: app.outputDirectory
+                            ActionButton { text: qsTr("Open folder"); onClicked: app.openOutputFolder() }
+                        }
+                        SettingRow { title: qsTr("Export queue"); value: app.replayPendingExports.toString() }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Video"
+                        heading: qsTr("Capture and encoding")
+                        SettingRow {
+                            title: qsTr("Video capture")
+                            description: qsTr("Stopping capture clears the replay buffer")
+                            ThemedSwitch {
+                                checked: app.replayActive
+                                onClicked: if (!app.setRecordingEnabled(checked)) toast.show(qsTr("Could not change capture state"), false)
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Monitor")
+                            description: qsTr("Changing the monitor restarts capture and clears replay history.")
+                            ThemedComboBox {
+                                model: app.videoMonitorNames
+                                currentIndex: mainScroll.videoMonitorDraft
+                                onActivated: function(index) { mainScroll.videoMonitorDraft = index }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Frame rate")
+                            description: qsTr("Changes restart capture and clear the current replay history.")
+                            ThemedComboBox {
+                                model: [30, 60]
+                                currentIndex: mainScroll.videoFpsDraft === 30 ? 0 : 1
+                                onActivated: function(index) { mainScroll.videoFpsDraft = index === 0 ? 30 : 60 }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Video bitrate")
+                            description: qsTr("Target bitrate used by the replay encoder.")
+                            ThemedSpinBox {
+                                id: bitrateSpin
+                                from: 1; to: 200
+                                editable: true
+                                value: mainScroll.videoBitrateDraft
+                                onValueModified: mainScroll.videoBitrateDraft = value
+                                textFromValue: function(value) { return value + qsTr(" Mbps") }
+                                valueFromText: function(text) { return Number(text.replace(/[^0-9-]/g, "")) }
+                                contentItem: TextInput {
+                                    color: window.t.textPrimary
+                                    selectionColor: window.t.accentColor
+                                    selectedTextColor: window.t.accentForeground
+                                    text: bitrateSpin.displayText
+                                    selectByMouse: true
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    onActiveFocusChanged: if (activeFocus) selectAll()
+                                    onAccepted: {
+                                        bitrateSpin.value = bitrateSpin.valueFromText(text, bitrateSpin.locale)
+                                        mainScroll.videoBitrateDraft = bitrateSpin.value
+                                    }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Resolution")
+                            description: qsTr("Output size; non-native modes scale the captured image.")
+                            ThemedComboBox {
+                                resolutionMonitorIndex: mainScroll.videoMonitorDraft
+                                model: app.videoResolutionNames
+                                currentIndex: mainScroll.videoResolutionDraft
+                                onActivated: function(index) { mainScroll.videoResolutionDraft = index }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Rate control")
+                            description: qsTr("CBR keeps bitrate steady; VBR allows peaks; CQP targets constant quality.")
+                            ThemedComboBox {
+                                model: [qsTr("CBR"), qsTr("VBR"), qsTr("CQP")]
+                                currentIndex: mainScroll.videoRateControlDraft
+                                onActivated: function(index) { mainScroll.videoRateControlDraft = index }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Encoder")
+                            description: qsTr("Auto tries available hardware encoders, then software fallback.")
+                            ThemedComboBox {
+                                width: 200
+                                model: app.videoEncoderNames
+                                currentIndex: mainScroll.videoEncoderDraft
+                                onActivated: function(index) { mainScroll.videoEncoderDraft = index }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            ActionButton {
+                                text: qsTr("Apply video settings")
+                                prominent: true
+                                enabled: mainScroll.videoMonitorDraft !== app.videoMonitorIndex
+                                         || mainScroll.videoResolutionDraft !== app.videoResolutionIndex
+                                         || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
+                                         || mainScroll.videoFpsDraft !== app.videoFps
+                                         || mainScroll.videoBitrateDraft !== app.videoBitrateMbps
+                                         || mainScroll.videoEncoderDraft !== app.videoEncoderIndex
+                                onClicked: {
+                                    if (app.applyVideoSettings(mainScroll.videoFpsDraft,
+                                                              mainScroll.videoBitrateDraft,
+                                                              mainScroll.videoEncoderDraft,
+                                                              app.videoMonitorIds[mainScroll.videoMonitorDraft],
+                                                              mainScroll.videoResolutionDraft,
+                                                              mainScroll.videoRateControlDraft))
+                                        toast.show(qsTr("Video settings applied; replay history restarted"), true)
+                                    else
+                                        toast.show(qsTr("Could not apply video settings"), false)
+                                }
+                            }
+                        }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Replay/Buffer"
+                        heading: qsTr("Buffer limits")
+                        SettingRow {
+                            title: qsTr("Maximum history")
+                            description: qsTr("The buffer holds encoded video and audio in memory.")
+                            ThemedSpinBox {
+                                id: durationSpin
+                                from: 5
+                                to: 1800
+                                editable: true
+                                value: mainScroll.bufferDurationDraft
+                                onValueModified: mainScroll.bufferDurationDraft = value
+                                textFromValue: function(value) { return value + qsTr(" s") }
+                                valueFromText: function(text) { return Number(text.replace(/[^0-9-]/g, "")) }
+                                contentItem: TextInput {
+                                    color: window.t.textPrimary
+                                    selectionColor: window.t.accentColor
+                                    selectedTextColor: window.t.accentForeground
+                                    text: durationSpin.displayText
+                                    selectByMouse: true
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    onActiveFocusChanged: if (activeFocus) selectAll()
+                                    onAccepted: {
+                                        durationSpin.value = durationSpin.valueFromText(text, durationSpin.locale)
+                                        mainScroll.bufferDurationDraft = durationSpin.value
+                                    }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Memory limit")
+                            description: qsTr("Hard limit for replay packets; actual history can be shorter.")
+                            ThemedSpinBox {
+                                id: memorySpin
+                                from: 128
+                                to: 32768
+                                stepSize: 128
+                                editable: true
+                                value: mainScroll.bufferMemoryDraft
+                                onValueModified: mainScroll.bufferMemoryDraft = value
+                                textFromValue: function(value) { return value + qsTr(" MiB") }
+                                valueFromText: function(text) { return Number(text.replace(/[^0-9-]/g, "")) }
+                                contentItem: TextInput {
+                                    color: window.t.textPrimary
+                                    selectionColor: window.t.accentColor
+                                    selectedTextColor: window.t.accentForeground
+                                    text: memorySpin.displayText
+                                    selectByMouse: true
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    onActiveFocusChanged: if (activeFocus) selectAll()
+                                    onAccepted: {
+                                        memorySpin.value = memorySpin.valueFromText(text, memorySpin.locale)
+                                        mainScroll.bufferMemoryDraft = memorySpin.value
+                                    }
+                                }
+                            }
+                        }
+                        SettingRow { title: qsTr("Currently buffered"); value: app.replayBufferSeconds.toFixed(1) + qsTr(" s") }
+                        SettingRow { title: qsTr("Memory in use"); value: app.replayMemoryMiB.toFixed(1) + " / " + app.replayMemoryLimitMiB + " MiB" }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: ((app.videoBitrateMbps * 1000 + app.audioBitrateKbps) * mainScroll.bufferDurationDraft / 8 / 1024) > mainScroll.bufferMemoryDraft
+                            text: qsTr("The configured memory limit may shorten the requested history at the current bitrate.")
+                            color: window.t.warningColor
+                            wrapMode: Text.Wrap
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            ActionButton {
+                                text: qsTr("Apply buffer settings")
+                                prominent: true
+                                enabled: mainScroll.bufferDurationDraft !== app.replayConfiguredSeconds
+                                         || mainScroll.bufferMemoryDraft !== app.replayMemoryLimitMiB
+                                onClicked: {
+                                    if (app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft))
+                                        toast.show(app.replayActive ? qsTr("Buffer settings applied; history restarted") : qsTr("Buffer settings saved"), true)
+                                    else
+                                        toast.show(qsTr("Could not apply buffer settings"), false)
+                                }
+                            }
+                            Label { Layout.fillWidth: true; text: qsTr("Applying while recording clears the current history."); color: window.t.textSecondary; wrapMode: Text.Wrap }
+                        }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Settings/App"
+                        heading: qsTr("Appearance")
+                        SettingRow {
+                            title: qsTr("Language")
+                            description: qsTr("Applied immediately")
+                            ThemedComboBox {
+                                width: 190
+                                model: ["System / Системный", "English", "Русский"]
+                                currentIndex: app.language === "russian" ? 2 : app.language === "english" ? 1 : 0
+                                onActivated: app.setLanguage(["system", "english", "russian"][currentIndex])
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Theme")
+                            description: qsTr("Applied immediately")
+                            RowLayout {
+                                ActionButton { text: qsTr("Dark"); prominent: themeManager.mode === "dark"; onClicked: app.setTheme("dark") }
+                                ActionButton { text: qsTr("Light"); prominent: themeManager.mode === "light"; onClicked: app.setTheme("light") }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Accent color")
+                            description: qsTr("Applied immediately")
+                            ActionButton { text: qsTr("Choose color"); onClicked: inlineColorWheel.visible = !inlineColorWheel.visible }
+                        }
+                        ColorWheel {
+                            id: inlineColorWheel
+                            visible: false
+                            Layout.alignment: Qt.AlignRight
+                            Layout.preferredWidth: 280
+                            Layout.preferredHeight: 280
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Repeater {
+                                model: ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#0078d4", "#4fc3f7", "#8e24aa", "#ec407a", "#6d4c41", "#9e9e9e", "#ffffff", "#202020"]
+                                delegate: Button {
+                                    required property string modelData
+                                    width: 36; height: 36
+                                    Accessible.name: qsTr("Accent color") + " " + modelData
+                                    onClicked: themeManager.accent = modelData
+                                    background: Rectangle {
+                                        radius: 6; antialiasing: true; color: modelData
+                                        border.width: themeManager.accent === modelData ? 3 : 1
+                                        border.color: themeManager.accent === modelData ? window.t.textPrimary : window.t.borderColor
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Settings/App"
+                        heading: qsTr("Notifications")
+                        SettingRow {
+                            title: qsTr("Position")
+                            ThemedComboBox {
+                                id: notificationCorner
+                                property var tokens: ["topRight", "topLeft", "bottomRight", "bottomLeft"]
+                                model: [qsTr("Top right"), qsTr("Top left"), qsTr("Bottom right"), qsTr("Bottom left")]
+                                currentIndex: Math.max(0, tokens.indexOf(app.notificationPosition))
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Duration")
+                            ThemedSwitch { id: noticeDuration; checked: app.notificationShowDuration; onClicked: window.saveNotificationSettings() }
+                        }
+                        SettingRow {
+                            title: qsTr("Filename")
+                            ThemedSwitch { id: noticeFilename; checked: app.notificationShowFilename; onClicked: window.saveNotificationSettings() }
+                        }
+                        SettingRow {
+                            title: qsTr("Path")
+                            ThemedSwitch { id: noticePath; checked: app.notificationShowPath; onClicked: window.saveNotificationSettings() }
+                        }
+                        SettingRow {
+                            title: qsTr("Replace default message")
+                            ThemedSwitch { id: noticeReplace; checked: app.notificationReplaceDefault; enabled: notificationText.length > 0; onClicked: window.saveNotificationSettings() }
+                        }
+                        Label { text: qsTr("Custom text"); color: t.textPrimary }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            ThemedTextField { id: notificationText; text: app.notificationMessage; maximumLength: 120; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                            Label { text: notificationText.length + " / 120"; color: t.textSecondary }
+                        }
+                        ActionButton {
+                            text: qsTr("Save notification settings")
+                            onClicked: {
+                                if (app.setNotificationSettings(notificationCorner.tokens[notificationCorner.currentIndex], notificationText.text, noticeDuration.checked, noticeFilename.checked, noticePath.checked, noticeReplace.checked))
+                                    toast.show(qsTr("Notification settings saved"), true)
+                                else toast.show(qsTr("Could not save notification settings"), false)
+                            }
+                        }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Settings/App"
+                        heading: qsTr("About")
+                        SettingRow { title: "DesktopReplay"; value: app.version + " · " + app.buildType }
+                        SettingRow { title: qsTr("Qt runtime"); value: app.qtVersion }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Settings/App"
+                        heading: qsTr("Diagnostics")
+                        SettingRow { title: qsTr("Settings"); value: app.settingsPath; ActionButton { text: qsTr("Open folder"); onClicked: app.openSettingsFolder() } }
+                        SettingRow { title: qsTr("Logs"); value: app.logPath; ActionButton { text: qsTr("Open folder"); onClicked: app.openLogFolder() } }
+                        Label { Layout.fillWidth: true; visible: app.startupWarnings.length > 0; text: app.startupWarnings.join("\n"); wrapMode: Text.Wrap; color: t.warningColor }
+                    }
+                    Label { visible: window.currentPage === "Settings/App"; text: "© iammaivseee • HABIT"; color: t.textSecondary }
+                    Item { implicitHeight: 24 }
+                }
+            }
+            ScrollView {
+                id: audioScroll
+                anchors.fill: parent
+                visible: window.currentPage === "Audio/System"
+                clip: true
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
+                contentHeight: audioContent.implicitHeight + 56
+
+                property bool draftEnabled: app.systemAudioEnabled
+                property int draftDevice: app.audioOutputIndex
+                property int draftVolume: app.audioVolume
+                property int draftBitrate: app.audioBitrateKbps
+                property bool draftMicEnabled: app.microphoneEnabled
+                property int draftMicDevice: app.audioInputIndex
+                property int draftMicVolume: app.microphoneVolume
+                property bool draftNoise: app.noiseSuppression
+                property bool draftEcho: app.echoCancellation
+                property bool draftMergeAudio: app.mergeAudio
+                property bool hasChanges: draftNoise !== app.noiseSuppression || draftEcho !== app.echoCancellation || draftMergeAudio !== app.mergeAudio || draftMicEnabled !== app.microphoneEnabled
+                                          || draftMicDevice !== app.audioInputIndex
+                                          || draftMicVolume !== app.microphoneVolume
+                                          || draftEnabled !== app.systemAudioEnabled
+                                          || draftDevice !== app.audioOutputIndex
+                                          || draftVolume !== app.audioVolume
+                                          || draftBitrate !== app.audioBitrateKbps
+
+                ColumnLayout {
+                    id: audioContent
+                    width: Math.min(760, audioScroll.availableWidth - 64)
+                    x: 32
+                    y: 28
+                    spacing: 20
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Label {
+                            text: qsTr("Audio")
+                            color: t.textPrimary
+                            font.family: "Segoe UI Variable Display"
+                            font.pixelSize: 28
+                            font.weight: Font.DemiBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Choose desktop sound and microphone audio for your replays")
+                            color: t.textSecondary
+                            font.pixelSize: 13
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    ActionButton {
+                        text: qsTr("Apply")
+                        prominent: true
+                        enabled: audioScroll.hasChanges
+                        onClicked: {
+                            const ok = window.applyCurrentPage()
+                            toast.show(ok ? qsTr("Audio settings applied; check capture status above") : qsTr("Could not apply audio settings; see diagnostics"), ok)
+                        }
+                    }
+                    Label { Layout.fillWidth: true; visible: audioScroll.hasChanges; text: qsTr("Applying restarts the replay buffer and discards footage buffered so far"); color: t.textSecondary; wrapMode: Text.Wrap }
+                    Panel {
+                        heading: qsTr("System audio")
+
+                        SettingRow {
+                            title: qsTr("Status")
+                            description: app.audioActive
+                                         ? qsTr("Capturing: %1").arg(app.audioDevice)
+                                         : qsTr("Audio capture is not running")
+                        }
+                        SettingRow {
+                            title: qsTr("Enabled")
+                            description: qsTr("Include desktop audio in saved replays")
+                            ThemedSwitch {
+                                checked: audioScroll.draftEnabled
+                                onClicked: audioScroll.draftEnabled = checked
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Output device")
+                            description: qsTr("System default is resolved when capture starts")
+                            ThemedComboBox {
+                                width: 300
+                                model: app.audioOutputNames
+                                currentIndex: audioScroll.draftDevice
+                                onActivated: function(index) { audioScroll.draftDevice = index }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Volume")
+                            description: qsTr("Gain applied before encoding")
+                            RowLayout {
+                                spacing: 10
+                                ThemedSlider {
+                                    id: audioVolumeSlider
+                                    Layout.preferredWidth: 180
+                                    Layout.minimumWidth: 180
+                                    Layout.maximumWidth: 180
+                                    from: 0
+                                    to: 100
+                                    stepSize: 5
+                                    value: audioScroll.draftVolume
+                                    onValueChanged: audioScroll.draftVolume = Math.round(value)
+                                }
+                                Label {
+                                    Layout.preferredWidth: 55; Layout.minimumWidth: 55; Layout.maximumWidth: 55
+                                    text: audioScroll.draftVolume + qsTr(" %")
+                                    color: t.textPrimary
+                                    font.pixelSize: 13
+                                }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Bitrate")
+                            description: qsTr("AAC-LC, 48 kHz, stereo")
+                            ThemedComboBox {
+                                width: 120
+                                model: [128, 160, 192, 256]
+                                currentIndex: {
+                                    const index = model.indexOf(audioScroll.draftBitrate)
+                                    return index >= 0 ? index : 2
+                                }
+                                onActivated: function(index) { audioScroll.draftBitrate = Number(currentText) }
+                            }
+                        }
+                    }
+
+                    Panel {
+                        heading: qsTr("Microphone")
+                        SettingRow {
+                            title: qsTr("Noise suppression")
+                            description: qsTr("Reduce background noise from the microphone")
+                            ThemedSwitch { checked: audioScroll.draftNoise; onClicked: audioScroll.draftNoise = checked }
+                        }
+                        SettingRow {
+                            title: qsTr("Echo cancellation")
+                            description: qsTr("Reduce speaker sound picked up by the microphone; requires system audio capture")
+                            ThemedSwitch { checked: audioScroll.draftEcho; onClicked: audioScroll.draftEcho = checked }
+                        }
+                        SettingRow {
+                            title: qsTr("Input level")
+                            description: qsTr("Speak into the microphone to check the signal while recording is active")
+                            ProgressBar {
+                                id: micMeter
+                                width: 180; from: 0; to: 1; value: app.microphoneLevel
+                                background: Rectangle { implicitWidth: 180; implicitHeight: 10; radius: 5; color: window.t.controlBackground; border.color: window.t.borderColor }
+                                contentItem: Item {
+                                    implicitHeight: 10
+                                    Rectangle { width: parent.width * micMeter.visualPosition; height: parent.height; radius: 5; color: window.t.accentColor }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Merge audio")
+                            description: qsTr("Combine system sound and microphone in one track")
+                            ThemedSwitch { checked: audioScroll.draftMergeAudio; onClicked: audioScroll.draftMergeAudio = checked }
+                        }
+                        SettingRow {
+                            title: qsTr("Status")
+                            description: app.microphoneActive ? qsTr("Capturing: %1").arg(app.microphoneDevice)
+                                : app.microphoneEnabled
+                                  ? qsTr("Not capturing. %1").arg(app.microphoneDevice)
+                                  : qsTr("Microphone is off")
+                        }
+                        SettingRow {
+                            title: qsTr("Enabled")
+                            description: qsTr("Capture microphone audio for replays")
+                            ThemedSwitch {
+                                checked: audioScroll.draftMicEnabled
+                                onClicked: audioScroll.draftMicEnabled = checked
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Input device")
+                            description: qsTr("System default is resolved when capture starts")
+                            ThemedComboBox {
+                                width: 300
+                                model: app.audioInputNames
+                                currentIndex: audioScroll.draftMicDevice
+                                onActivated: function(index) { audioScroll.draftMicDevice = index }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Volume")
+                            RowLayout {
+                                spacing: 10
+                                ThemedSlider {
+                                    Layout.preferredWidth: 180; Layout.minimumWidth: 180; Layout.maximumWidth: 180
+                                    from: 0; to: 100; stepSize: 5
+                                    value: audioScroll.draftMicVolume
+                                    onMoved: audioScroll.draftMicVolume = Math.round(value)
+                                }
+                                Label { Layout.preferredWidth: 55; Layout.minimumWidth: 55; Layout.maximumWidth: 55; text: audioScroll.draftMicVolume + qsTr(" %"); color: t.textPrimary }
+                            }
+                        }
+                    }
+
+
+                }
+            }
+
+            ScrollView {
+                id: hotkeyScroll
+                anchors.fill: parent
+                visible: window.currentPage === "Settings/Hotkeys"
+                clip: true
+
+                ColumnLayout {
+                    width: Math.min(760, hotkeyScroll.availableWidth - 64)
+                    x: 32
+                    y: 28
+                    spacing: 20
+                    Label {
+                        text: qsTr("Global hotkeys")
+                        color: t.textPrimary
+                        font.pixelSize: 28
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Enter a combination such as Ctrl+Shift+F10. Shortcuts work while another application is focused.")
+                        color: t.textSecondary
+                        wrapMode: Text.Wrap
+                    }
+                    Panel {
+                        heading: qsTr("Save shortcuts")
+                        SettingRow {
+                            title: qsTr("Instant save")
+                            description: qsTr("Save the configured replay duration")
+                            ThemedTextField {
+                                id: instantHotkeyInput
+                                width: 220
+                                text: app.instantSaveHotkey
+                                selectByMouse: true
+                                Accessible.name: qsTr("Instant save shortcut")
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Selective save")
+                            description: qsTr("Open the clip duration chooser")
+                            ThemedTextField {
+                                id: selectiveHotkeyInput
+                                width: 220
+                                text: app.selectiveSaveHotkey
+                                selectByMouse: true
+                                Accessible.name: qsTr("Selective save shortcut")
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: app.hotkeyStatus
+                        color: t.textSecondary
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        ActionButton {
+                            text: qsTr("Apply")
+                            prominent: true
+                            onClicked: {
+                                if (app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text)) {
+                                    instantHotkeyInput.text = app.instantSaveHotkey
+                                    selectiveHotkeyInput.text = app.selectiveSaveHotkey
+                                    toast.show(qsTr("Global shortcuts saved"), true)
+                                }
+                            }
+                        }
+                        ActionButton {
+                            text: qsTr("Reset fields")
+                            onClicked: {
+                                instantHotkeyInput.text = app.instantSaveHotkey
+                                selectiveHotkeyInput.text = app.selectiveSaveHotkey
+                            }
+                        }
+                    }
+                }
+            }
+
+
+        }
+    }
+
+    // Save feedback. Every save attempt reports through Application, so the
+    // same toast confirms hotkey, button and dialog saves.
+    Rectangle {
+        id: toast
+        property string message
+        property bool success: true
+        x: app.notificationPosition.indexOf("Left") >= 0 ? 20 : parent.width - width - 20
+        y: app.notificationPosition.indexOf("top") >= 0 ? 20 : parent.height - height - 20
+        width: Math.min(460, Math.max(260, toastText.implicitWidth + 32))
+        height: toastText.implicitHeight + 24
+        radius: 6
+        color: window.t.elevatedSurface
+        border.width: 1
+        border.color: toast.success ? window.t.successColor : window.t.errorColor
+        opacity: 0
+        visible: opacity > 0
+        z: 100
+
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+
+        function show(text, ok) {
+            if (!app.notificationsVisualEnabled)
+                return
+            toast.message = text
+            toast.success = ok
+            toast.opacity = 1
+            toastTimer.restart()
+        }
+
+        Text {
+            id: toastText
+            anchors.centerIn: parent
+            width: parent.width - 24
+            text: toast.message
+            color: window.t.textPrimary
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+        }
+
+        Timer {
+            id: toastTimer
+            interval: Math.max(500, app.notificationDurationMs)
+            onTriggered: toast.opacity = 0
+        }
+    }
+
+    Window {
+        id: saveNotification
+        transientParent: null
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        color: "transparent"
+        width: 360
+        height: noticeText.implicitHeight + 32
+        x: screen.virtualX + (app.notificationPosition.indexOf("Left") >= 0 ? 20 : screen.width - width - 20)
+        y: screen.virtualY + (app.notificationPosition.indexOf("top") >= 0 ? 20 : screen.height - height - 20)
+        property string message: ""
+        property bool success: true
+
+        function showResult(text, ok) {
+            if (!app.notificationsVisualEnabled && ok) return
+            message = text
+            success = ok
+            const targetScreen = app.recordingScreen()
+            if (targetScreen) screen = targetScreen
+            visible = true
+            app.excludeWindowFromCapture(saveNotification)
+            noticeTimer.restart()
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: 6
+            color: window.t.elevatedSurface
+            border.width: 1
+            border.color: saveNotification.success ? window.t.successColor : window.t.errorColor
+            Text {
+                id: noticeText
+                anchors.centerIn: parent
+                width: parent.width - 32
+                text: saveNotification.message
+                color: window.t.textPrimary
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+            }
+        }
+        Timer {
+            id: noticeTimer
+            interval: Math.max(500, app.notificationDurationMs)
+            onTriggered: saveNotification.visible = false
+        }
+    }
+
+    Connections {
+        target: app
+
+        function onReplaySaveFinished(success, message, path) {
+            saveNotification.showResult(message, success)
+            app.playNotificationSound(success)
+        }
+
+        function onSelectiveSaveRequested() {
+            if (!window.visible) {
+                window.showNormal()
+                window.raise()
+                window.requestActivate()
+            }
+            durationDialog.open()
+        }
+        function onReplayPresetsChanged() {
+            if (durationDialog.mode === "preset"
+                    && app.replayPresets.indexOf(durationDialog.presetSeconds) < 0)
+                durationDialog.presetSeconds = app.replayPresets[0]
+        }
+        function onSelectiveSaveClosed() {
+            if (durationDialog.opened)
+                durationDialog.close()
+        }
+    }
+}

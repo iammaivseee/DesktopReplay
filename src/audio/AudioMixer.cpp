@@ -1,0 +1,107 @@
+#include "audio/AudioMixer.hpp"
+
+extern "C" {
+#include <libavutil/channel_layout.h>
+#include <libavutil/samplefmt.h>
+#include <libswresample/swresample.h>
+}
+#include <algorithm>
+#include <cmath>
+
+namespace dr {
+
+AudioMixer::AudioMixer(int sampleRate, int channels) : m_rate(sampleRate), m_channels(channels) {}
+AudioMixer::~AudioMixer()
+{
+    for (auto& input : m_inputs) swr_free(&input.resampler);
+}
+
+bool AudioMixer::push(int source, const float* samples, int frames, int channels, int sampleRate,
+                      int64_t startPts, float gain)
+{
+    if (source < 0 || source >= 2 || !samples || frames <= 0 || channels <= 0
+        || sampleRate <= 0 || frames > sampleRate * 2) return false;
+    std::lock_guard lock(m_mutex);
+    auto& input = m_inputs[source];
+    if (!input.resampler || input.rate != sampleRate || input.channels != channels) {
+        swr_free(&input.resampler);
+        AVChannelLayout inLayout{}, outLayout{};
+        av_channel_layout_default(&inLayout, channels);
+        av_channel_layout_default(&outLayout, m_channels);
+        const int result = swr_alloc_set_opts2(&input.resampler, &outLayout, AV_SAMPLE_FMT_FLT,
+            m_rate, &inLayout, AV_SAMPLE_FMT_FLT, sampleRate, 0, nullptr);
+        av_channel_layout_uninit(&inLayout);
+        av_channel_layout_uninit(&outLayout);
+        if (result < 0 || swr_init(input.resampler) < 0) {
+            swr_free(&input.resampler);
+            return false;
+        }
+        input.rate = sampleRate;
+        input.channels = channels;
+        input.anchored = false;
+    }
+    // Preserve sample continuity through timestamp jitter; real gaps/discontinuities
+    // re-anchor instead of concatenating unrelated moments in the recording.
+    if (!input.anchored || std::abs(startPts - input.nextPts) > m_rate / 20) {
+        input.nextPts = startPts;
+        input.anchored = true;
+        swr_close(input.resampler);
+        if (swr_init(input.resampler) < 0) return false;
+    }
+    const int capacity = swr_get_out_samples(input.resampler, frames);
+    if (capacity <= 0) return false;
+    Block block{input.nextPts, std::vector<float>(static_cast<size_t>(capacity) * m_channels)};
+    uint8_t* output = reinterpret_cast<uint8_t*>(block.samples.data());
+    const uint8_t* data = reinterpret_cast<const uint8_t*>(samples);
+    const int count = swr_convert(input.resampler, &output, capacity, &data, frames);
+    if (count < 0) return false;
+    block.samples.resize(static_cast<size_t>(count) * m_channels);
+    input.nextPts += count;
+    for (float& sample : block.samples) sample *= gain;
+    if (input.nextPts > m_readUntil && count > 0) {
+        input.queued += block.samples.size();
+        input.blocks.push_back(std::move(block));
+    }
+    while (input.queued > static_cast<size_t>(m_rate) * m_channels * 2 && !input.blocks.empty()) {
+        input.queued -= input.blocks.front().samples.size();
+        input.blocks.pop_front();
+    }
+    return true;
+}
+
+std::vector<float> AudioMixer::read(int64_t startPts, int frames)
+{
+    auto tracks = readSeparate(startPts, frames);
+    for (size_t i = 0; i < tracks[0].size(); ++i)
+        tracks[0][i] = std::clamp(tracks[0][i] + tracks[1][i], -1.0f, 1.0f);
+    return std::move(tracks[0]);
+}
+
+std::array<std::vector<float>, 2> AudioMixer::readSeparate(int64_t startPts, int frames)
+{
+    std::lock_guard lock(m_mutex);
+    std::array<std::vector<float>, 2> output;
+    for (auto& track : output) track.resize(static_cast<size_t>(frames) * m_channels, 0.0f);
+    const int64_t end = startPts + frames;
+    for (size_t source = 0; source < m_inputs.size(); ++source) {
+        auto& input = m_inputs[source];
+        for (const auto& block : input.blocks) {
+            const int64_t first = std::max(startPts, block.pts);
+            const int64_t last = std::min(end, block.pts + static_cast<int64_t>(block.samples.size() / m_channels));
+            for (int64_t frame = first; frame < last; ++frame)
+                for (int channel = 0; channel < m_channels; ++channel)
+                    output[source][(frame - startPts) * m_channels + channel] += block.samples[(frame - block.pts) * m_channels + channel];
+        }
+        while (!input.blocks.empty() && input.blocks.front().pts
+               + static_cast<int64_t>(input.blocks.front().samples.size() / m_channels) <= end) {
+            input.queued -= input.blocks.front().samples.size();
+            input.blocks.pop_front();
+        }
+    }
+    for (auto& track : output)
+        for (float& sample : track) sample = std::isfinite(sample) ? sample : 0.0f;
+    m_readUntil = end;
+    return output;
+}
+
+} // namespace dr

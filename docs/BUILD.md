@@ -1,0 +1,179 @@
+# Сборка DesktopReplay
+
+## Требования
+
+| Компонент | Проверенная версия | Примечание |
+| --- | --- | --- |
+| Windows | 11 26200 x64 (также целится Windows 10 22H2) | x64 |
+| Visual Studio Build Tools 2022 | 17.14 | workload `Microsoft.VisualStudio.Workload.VCTools`, Windows 11 SDK 22621 |
+| CMake | 4.4.4 | ≥ 3.25 |
+| Ninja | 1.13.2 | |
+| Qt | 6.8.3 msvc2022_64 | модули `qtmultimedia`, `qtimageformats`, `qtshadertools` |
+| FFmpeg | shared GPL build `N-129746-g840e827cc0-20261209` | `E:\ffmpeg` (BtbN win64-gpl-shared), библиотеки `avcodec`, `avformat`, `avutil`, `swscale`, `swresample` |
+| vcpkg | baseline `d8503b31b695e197a6ed7e0a3005f8f8dfa433b5` | manifest-режим, зависимости `spdlog`, `gtest` |
+| Git, PowerShell 5.1+ | | |
+
+FFmpeg нужен только для целей кодирования (`dr_encode`, `dr_export_probe`). Если SDK нет, конфигурация
+выдаёт предупреждение и собирает остальное без кодирования. Путь переопределяется переменной
+`FFMPEG_ROOT` или `-DDR_FFMPEG_ROOT=<path>`.
+
+## Расположение зависимостей
+
+Скрипты ожидают:
+
+- Qt: `C:\Qt\6.8.3\msvc2022_64`;
+- vcpkg: `E:\vcpkg` (переопределяется переменной окружения `VCPKG_ROOT`).
+
+Пути заданы в `CMakePresets.json`. Если они отличаются, измените `CMAKE_PREFIX_PATH` и
+`CMAKE_TOOLCHAIN_FILE` в пресете или создайте `CMakeUserPresets.json`.
+
+## Установка FFmpeg
+
+Используется готовая shared-сборка BtbN (GPL):
+
+```powershell
+curl.exe -L -o E:\ffmpeg-shared.zip `
+  "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+tar -xf E:\ffmpeg-shared.zip -C E:\
+Rename-Item E:\ffmpeg-master-latest-win64-gpl-shared E:\ffmpeg
+```
+
+Проверка: `E:\ffmpeg\bin\ffmpeg.exe -encoders | Select-String h264_nvenc`. CMake ищет SDK в
+`E:\ffmpeg`, затем в `%FFMPEG_ROOT%`; путь можно задать через `-DDR_FFMPEG_ROOT`. DLL FFmpeg
+копируются в каталог сборки автоматически.
+
+## Сборка
+
+```powershell
+# Debug
+.\scripts\build.ps1 -Preset debug
+
+# Release (RelWithDebInfo)
+.\scripts\build.ps1 -Preset release
+```
+
+Скрипт сам находит Visual Studio через `vswhere`, импортирует окружение MSVC
+(`Enter-VsDevShell`) и вызывает:
+
+```powershell
+cmake --preset debug
+cmake --build --preset debug
+```
+
+Ручная сборка из **Developer PowerShell for VS 2022**:
+
+```powershell
+cmake --preset debug
+cmake --build --preset debug
+```
+
+Первая конфигурация скачивает и собирает `spdlog` и `gtest` через vcpkg; это занимает несколько
+минут и кэшируется в `E:\vcpkg\installed` и `E:\vcpkg\buildtrees`.
+
+## Тесты
+
+```powershell
+.\scripts\test.ps1 -Preset debug
+# либо
+ctest --preset debug --output-on-failure
+```
+
+Тесты конфигурации, кодека монитора, курсора и libx264 не требуют GPU и рабочего стола (libx264 —
+программный энкодер). Тесты аппаратных энкодеров и реального захвата выполняются вручную через
+пробники на интерактивном сеансе Windows.
+
+## Проверка захвата (`dr_capture_probe`)
+
+Консольный пробник реально захватывает рабочий стол через DXGI Desktop Duplication и сохраняет
+последний кадр в PNG. Он не требует Qt-плагинов платформы и запускается напрямую:
+
+```powershell
+# Список мониторов и их стабильных id
+.\out\build\debug\dr_capture_probe.exe --list
+
+# Захватить 10 кадров основного монитора и сохранить PNG
+.\out\build\debug\dr_capture_probe.exe --frames 10 --out out\capture.png
+
+# Захватить конкретный монитор (id берётся из --list)
+.\out\build\debug\dr_capture_probe.exe --frames 1 --monitor "00014ad6|00000000|1|\\.\DISPLAY1" --out out\capture2.png
+
+# Проверить восстановление сессии дублирования
+.\out\build\debug\dr_capture_probe.exe --frames 1 --recover --out out\capture-recover.png
+```
+
+Параметры: `--frames <n>`, `--out <path>`, `--monitor <id>`, `--timeout <ms>`, `--recover`, `--list`.
+Код возврата 0 — кадр получен и записан; 2 — неверные аргументы/монитор не найден; 3 — ошибка
+инициализации; 4 — ошибка получения кадра; 5 — кадры не получены.
+
+Замечание: пробник накладывает курсор на PNG и печатает число dirty/move-прямоугольников. В
+`dr_capture` метаданные кадра разбираются, но путь кодирования (Этап 3) ещё не использует их для
+оптимизации. Чёрный PNG на выходе, который Windows считает подключённым, но физически выключен
+(например, закрытая крышка ноутбука), — ожидаемое поведение. Проверяйте захват на активном мониторе.
+
+## Проверка кодирования (`dr_export_probe`)
+
+Пробник захватывает рабочий стол, конвертирует BGRA в NV12/YUV420P и пишет H.264 MP4 с постоянным
+FPS. Аппаратные энкодеры получают системную память и загружают кадры на GPU внутри FFmpeg.
+
+```powershell
+# 5 секунд через NVENC (по умолчанию), 1920x1080, 30 fps
+.\out\build\debug\dr_export_probe.exe --seconds 5 --out out\export.mp4
+
+# Принудительно программный x264 (проверка fallback)
+.\out\build\debug\dr_export_probe.exe --seconds 2 --encoder libx264 --out out\export-x264.mp4
+
+# Проверка результата
+E:\ffmpeg\bin\ffprobe.exe -v error -show_entries stream=codec_name,width,height,r_frame_rate -of default=nw=1 out\export.mp4
+```
+
+Параметры: `--seconds`, `--out`, `--monitor`, `--fps`, `--bitrate` (кбит/с), `--encoder`
+(`h264_nvenc`, `h264_qsv`, `libx264`, `auto`). Код возврата 0 — файл записан; 4 — ни один энкодер не
+открылся; 5 — ошибка захвата/кодирования. DLL FFmpeg копируются рядом с `.exe` post-build.
+
+Ограничения текущего этапа: конвертация BGRA → NV12 выполняется на CPU через libswscale (GPU-конвертер
+— следующий шаг оптимизации); нет кольцевого буфера и фоновой записи, поэтому приложение пока не
+создаёт видео само. Сборка FFmpeg — GPL (`--enable-gpl`), это влияет на лицензию распространяемых
+бинарников.
+
+## Запуск
+
+Qt-библиотеки не копируются рядом с `.exe`. Запускайте через скрипт, который добавляет `bin` Qt в
+`PATH`:
+
+```powershell
+.\scripts\run.ps1 -Preset debug
+```
+
+Либо вручную:
+
+```powershell
+$env:PATH = "C:\Qt\6.8.3\msvc2022_64\bin;$env:PATH"
+.\out\build\debug\DesktopReplay.exe
+```
+
+Данные приложения:
+
+- настройки: `%LOCALAPPDATA%\DesktopReplay\DesktopReplay\settings.json`
+  (точный путь печатается в лог и виден на странице Overview);
+- логи: `%LOCALAPPDATA%\DesktopReplay\DesktopReplay\logs\desktopreplay.log`;
+- ролики (позже): `%USERPROFILE%\Videos\DesktopReplay`.
+
+Каталог настроек создаёт `QStandardPaths::AppConfigLocation` с учётом организации и имени
+приложения, поэтому вложенность может отличаться; приложение использует фактический путь, а не
+жёстко заданный.
+
+## Диагностика
+
+| Симптом | Причина и решение |
+| --- | --- |
+| `Qt6 not found` | Неверный `CMAKE_PREFIX_PATH`; проверьте каталог `C:\Qt\6.8.3\msvc2022_64\lib\cmake\Qt6`. |
+| `vcpkg.json ... manifest` | Задан неверный `CMAKE_TOOLCHAIN_FILE` или `VCPKG_ROOT`. |
+| `cl.exe not found` | Сборка запущена не из Developer PowerShell. Используйте `scripts/build.ps1`. |
+| Окно не появляется, процесс жив | Проверьте лог; приложение запущено без Qt в `PATH` обычно падает с сообщением об отсутствующей платформе. |
+| `QML module not found` | Модуль `DesktopReplay` встроен в executable; пересоберите цель `DesktopReplay`, не запускайте `main.cpp` вручную. |
+
+## Воспроизводимость
+
+- Версии Qt и vcpkg-baseline зафиксированы; CMake-пресеты — источник истины.
+- Обновление зависимостей сопровождается изменением `vcpkg.json`/пресетов и записью в
+  `THIRD_PARTY_NOTICES.md`.

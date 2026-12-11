@@ -1,0 +1,264 @@
+#include "encode/AudioEncoder.hpp"
+#include "audio/AudioMixer.hpp"
+#include "audio/VoiceProcessor.hpp"
+#include "replay/ReplayDiskSpace.hpp"
+#include <cmath>
+#include <random>
+#include "replay/SnapshotExporter.hpp"
+#include <QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+extern "C" {
+#include <libavcodec/packet.h>
+#include <libavformat/avformat.h>
+}
+
+#include <vector>
+
+TEST(ReplayDiskSpaceTest, CountsAllTracksAndChecksAvailableSpace)
+{
+    dr::ReplayExportJob job;
+    auto packet = std::make_shared<dr::ReplayPacket>();
+    packet->memoryBytes = 1024 * 1024;
+    job.packets.push_back(packet);
+    job.audioPackets.push_back(packet);
+    job.micPackets.push_back(packet);
+    const quint64 required = dr::estimatedReplayBytes(job);
+    EXPECT_EQ(required, 4u * 1024 * 1024);
+    EXPECT_TRUE(dr::insufficientReplaySpace(static_cast<qint64>(required) - 1, required));
+    EXPECT_FALSE(dr::insufficientReplaySpace(static_cast<qint64>(required), required));
+    EXPECT_FALSE(dr::insufficientReplaySpace(-1, required));
+}
+
+TEST(ReplayDiskSpaceTest, ResolvesExistingParentOfNewDirectory)
+{
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    EXPECT_GE(dr::replayAvailableBytes(directory.filePath("new/subfolder")), 0);
+}
+
+TEST(AudioExportTest, TrimsAudioAtFrozenVideoEnd)
+{
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    dr::ReplayBuffer video, audio(1, 48000, false);
+    dr::VideoEncoderConfig videoConfig;
+    videoConfig.size = QSize(160, 120);
+    videoConfig.preferredEncoder = QStringLiteral("libx264");
+    videoConfig.onPacket = [&](const AVPacket& packet) { video.push(packet, 0, 1); };
+    QString error;
+    auto videoEncoder = dr::VideoEncoder::create(videoConfig, &error);
+    ASSERT_NE(videoEncoder, nullptr) << error.toStdString();
+    const auto videoInfo = videoEncoder->streamInfo();
+    std::vector<uint8_t> pixels(160 * 120 * 4, 80);
+    for (int i = 0; i < 60; ++i)
+        ASSERT_TRUE(videoEncoder->encodeFrame(pixels.data(), 160 * 4, i, &error));
+    ASSERT_TRUE(videoEncoder->finish(&error));
+    dr::AudioEncoderConfig audioConfig;
+    audioConfig.onPacket = [&](const AVPacket& packet) { audio.push(packet, 0, 1); };
+    auto audioEncoder = dr::AudioEncoder::create(audioConfig, &error);
+    ASSERT_NE(audioEncoder, nullptr) << error.toStdString();
+    const auto audioInfo = audioEncoder->streamInfo();
+    std::vector<float> samples(48000 * 2 * 3, 0.1f);
+    ASSERT_TRUE(audioEncoder->encode(samples.data(), 48000 * 3, 2, 48000, 0, &error));
+    ASSERT_TRUE(audioEncoder->finish(&error));
+    const QString path = directory.filePath("audio-end.mp4");
+    ASSERT_TRUE(dr::exportSnapshot(video.snapshotLastSeconds(10), videoInfo,
+        audio.snapshotFromPts(0), audioInfo, 0, path, QStringLiteral("mp4"), &error));
+    AVFormatContext* format = nullptr;
+    ASSERT_EQ(avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr), 0);
+    ASSERT_EQ(avformat_find_stream_info(format, nullptr), 0);
+    ASSERT_EQ(format->nb_streams, 2u);
+    const double videoEnd = format->streams[0]->duration * av_q2d(format->streams[0]->time_base);
+    const double audioEnd = format->streams[1]->duration * av_q2d(format->streams[1]->time_base);
+    EXPECT_NEAR(videoEnd, 2.0, 0.001);
+    EXPECT_LE(audioEnd, videoEnd);
+    EXPECT_GT(audioEnd, videoEnd - 0.025);
+    avformat_close_input(&format);
+    const QString separatePath = directory.filePath("separate.mp4");
+    auto packets = audio.snapshotFromPts(0);
+    ASSERT_TRUE(dr::exportSnapshot(video.snapshotLastSeconds(10), videoInfo,
+        packets, audioInfo, 0, separatePath, QStringLiteral("mp4"), &error, packets)) << error.toStdString();
+    ASSERT_EQ(avformat_open_input(&format, separatePath.toUtf8().constData(), nullptr, nullptr), 0);
+    ASSERT_EQ(avformat_find_stream_info(format, nullptr), 0);
+    ASSERT_EQ(format->nb_streams, 3u);
+    EXPECT_EQ(format->streams[2]->codecpar->codec_type, AVMEDIA_TYPE_AUDIO);
+    EXPECT_GT(format->streams[2]->duration, 0);
+    avformat_close_input(&format);
+}
+
+TEST(VoiceProcessorTest, DisabledPreservesStereoSamples)
+{
+    dr::VoiceProcessor processor(48000, 2, 480, false, false);
+    std::vector<float> reference(960, 0.2f), mic(960);
+    for (int i = 0; i < 960; ++i) mic[i] = (i % 2 ? -0.1f : 0.3f);
+    auto original = mic;
+    processor.process(reference, mic);
+    EXPECT_EQ(mic, original);
+}
+
+TEST(VoiceProcessorTest, NoiseSuppressionReducesSteadyNoise)
+{
+    dr::VoiceProcessor processor(48000, 2, 480, true, false);
+    ASSERT_TRUE(processor.ready(true, false));
+    std::mt19937 random(13);
+    std::uniform_real_distribution<float> sample(-0.02f, 0.02f);
+    std::vector<float> reference(960, 0.0f), mic(960);
+    double inputEnergy = 0, outputEnergy = 0;
+    for (int frame = 0; frame < 400; ++frame) {
+        for (int i = 0; i < 480; ++i) {
+            float value = sample(random);
+            mic[2*i] = mic[2*i+1] = value;
+            if (frame >= 300) inputEnergy += value * value;
+        }
+        processor.process(reference, mic);
+        if (frame >= 300) for (int i = 0; i < 480; ++i) outputEnergy += mic[2*i] * mic[2*i];
+    }
+    EXPECT_LT(outputEnergy, inputEnergy * 0.8);
+}
+
+TEST(VoiceProcessorTest, EchoCancellationReducesSyntheticEcho)
+{
+    constexpr int block = 480;
+    dr::VoiceProcessor processor(48000, 2, block, false, true);
+    ASSERT_TRUE(processor.ready(false, true));
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> sample(-0.2f, 0.2f);
+    std::vector<float> history(48000 * 6), reference(block * 2), mic(block * 2);
+    for (auto& x : history) x = sample(random);
+    double inputEnergy = 0, outputEnergy = 0;
+    for (int frame = 0; frame < 500; ++frame) {
+        for (int i = 0; i < block; ++i) {
+            int n = frame * block + i;
+            float echo = n >= 960 ? history[n - 960] * 0.6f : 0.0f;
+            reference[2*i] = reference[2*i+1] = history[n];
+            mic[2*i] = mic[2*i+1] = echo;
+            if (frame >= 400) inputEnergy += echo * echo;
+        }
+        processor.process(reference, mic);
+        if (frame >= 400) for (int i = 0; i < block; ++i) outputEnergy += mic[2*i] * mic[2*i];
+    }
+    EXPECT_LT(outputEnergy, inputEnergy * 0.5);
+}
+
+TEST(AudioMixerTest, KeepsSourcesSeparate)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> system(960, 0.2f), mic(960, 0.7f);
+    ASSERT_TRUE(mixer.push(0, system.data(), 480, 2, 48000, 0, 1.0f));
+    ASSERT_TRUE(mixer.push(1, mic.data(), 480, 2, 48000, 0, 1.0f));
+    auto tracks = mixer.readSeparate(0, 480);
+    for (float value : tracks[0]) EXPECT_FLOAT_EQ(value, 0.2f);
+    for (float value : tracks[1]) EXPECT_FLOAT_EQ(value, 0.7f);
+}
+
+TEST(AudioMixerTest, MixesIndependentInputsAndClips)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> system(960, 0.6f), mic(960, 0.8f);
+    ASSERT_TRUE(mixer.push(0, system.data(), 480, 2, 48000, 0, 1.0f));
+    ASSERT_TRUE(mixer.push(1, mic.data(), 480, 2, 48000, 0, 1.0f));
+    auto mixed = mixer.read(0, 480);
+    for (float value : mixed) EXPECT_FLOAT_EQ(value, 1.0f);
+    auto silence = mixer.read(480, 480);
+    for (float value : silence) EXPECT_FLOAT_EQ(value, 0.0f);
+}
+
+TEST(AudioMixerTest, PreservesGapsAndRejectsLateAudio)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> samples(960, 0.5f);
+    ASSERT_TRUE(mixer.push(1, samples.data(), 480, 2, 48000, 4800, 0.5f));
+    auto output = mixer.read(0, 5280);
+    EXPECT_FLOAT_EQ(output[0], 0.0f);
+    EXPECT_FLOAT_EQ(output[9599], 0.0f);
+    EXPECT_FLOAT_EQ(output[9600], 0.25f);
+    ASSERT_TRUE(mixer.push(0, samples.data(), 480, 2, 48000, 0, 1.0f));
+    output = mixer.read(5280, 480);
+    for (float value : output) EXPECT_FLOAT_EQ(value, 0.0f);
+}
+
+TEST(AudioMixerTest, ResamplesMonoMicrophoneToStereo)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> samples(4410, 0.5f);
+    ASSERT_TRUE(mixer.push(1, samples.data(), 4410, 1, 44100, 0, 1.0f));
+    auto output = mixer.read(0, 4700);
+    EXPECT_GT(output[2000], 0.3f);
+    EXPECT_FLOAT_EQ(output[2000], output[2001]);
+    EXPECT_GT(output.back(), 0.3f);
+}
+
+TEST(AudioMixerTest, BoundsPendingSamples)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> samples(96000, 0.5f);
+    for (int second = 0; second < 10; ++second)
+        ASSERT_TRUE(mixer.push(0, samples.data(), 48000, 2, 48000, second * 48000, 1.0f));
+    auto old = mixer.read(0, 480);
+    for (float value : old) EXPECT_FLOAT_EQ(value, 0.0f);
+    auto recent = mixer.read(9 * 48000, 480);
+    EXPECT_FLOAT_EQ(recent.front(), 0.5f);
+}
+
+TEST(AudioEncoderTest, EncodesSilenceToAacPackets)
+{
+    int packets = 0;
+    int64_t firstPts = -1;
+    int64_t lastPts = -1;
+    int64_t bytes = 0;
+
+    dr::AudioEncoderConfig config;
+    config.sampleRate = 48000;
+    config.channels = 2;
+    config.bitrateKbps = 192;
+    config.onPacket = [&](const AVPacket& packet) {
+        if (firstPts < 0) {
+            firstPts = packet.pts;
+        }
+        lastPts = packet.pts;
+        bytes += packet.size;
+        ++packets;
+    };
+
+    QString error;
+    auto encoder = dr::AudioEncoder::create(config, &error);
+    ASSERT_NE(encoder, nullptr) << error.toStdString();
+
+    std::vector<float> silence(48000 * 2, 0.0f);
+    ASSERT_TRUE(encoder->encode(silence.data(), 48000, 2, 48000, 0, &error))
+        << error.toStdString();
+    ASSERT_TRUE(encoder->finish(&error)) << error.toStdString();
+
+    EXPECT_GT(packets, 10);
+    EXPECT_GT(bytes, 0);
+    EXPECT_EQ(firstPts, 0);
+    EXPECT_GT(lastPts, firstPts);
+    EXPECT_GE(encoder->samplesWritten(), 48000);
+}
+
+TEST(AudioEncoderTest, PreservesFirstTimestamp)
+{
+    int firstPacketPts = -1;
+    dr::AudioEncoderConfig config;
+    config.onPacket = [&](const AVPacket& packet) {
+        if (firstPacketPts < 0) {
+            firstPacketPts = packet.pts;
+        }
+    };
+
+    QString error;
+    auto encoder = dr::AudioEncoder::create(config, &error);
+    ASSERT_NE(encoder, nullptr) << error.toStdString();
+
+    std::vector<float> samples(1024 * 2, 0.0f);
+    ASSERT_TRUE(encoder->encode(samples.data(), 1024, 2, 48000, 96000, &error))
+        << error.toStdString();
+    ASSERT_TRUE(encoder->finish(&error)) << error.toStdString();
+
+    // The AAC encoder has a one-frame priming delay, so the first packet PTS is
+    // at most frame_size samples before the requested start.
+    EXPECT_GE(firstPacketPts, 96000 - 1024);
+    EXPECT_LE(firstPacketPts, 96000);
+}

@@ -1,0 +1,961 @@
+<?xml version='1.0' encoding='utf-8'?>
+<TS version="2.1" language="ru_RU">
+    <context>
+        <name>Main</name>
+        <message><source>Video capture</source><translation>Видеозахват</translation></message>
+        <message><source>Stopping capture clears the replay buffer</source><translation>При выключении захвата история буфера очищается</translation></message>
+        <message><source>Could not change capture state</source><translation>Не удалось изменить состояние захвата</translation></message>
+        <message><source>Noise suppression</source><translation>Шумоподавление</translation></message>
+        <message><source>Reduce background noise from the microphone</source><translation>Уменьшать фоновый шум микрофона</translation></message>
+        <message><source>Echo cancellation</source><translation>Эхоподавление</translation></message>
+        <message><source>Reduce speaker sound picked up by the microphone; requires system audio capture</source><translation>Уменьшать звук колонок в микрофоне; требуется захват системного звука</translation></message>
+        <message><source>Input level</source><translation>Уровень сигнала</translation></message>
+        <message><source>Speak into the microphone to check the signal while recording is active</source><translation>Говорите в микрофон, чтобы проверить сигнал при активной записи</translation></message>
+        <message><source>File format</source><translation>Формат файла</translation></message>
+        <message><source>Capture microphone audio for replays</source><translation>Записывать звук микрофона для повторов</translation></message>
+        <message><source>Merge audio</source><translation>Объединять звук</translation></message>
+        <message><source>Combine system sound and microphone in one track</source><translation>Объединять системный звук и микрофон в одной дорожке</translation></message>
+        <message><source>Include microphone</source><translation>Сохранить с микрофоном</translation></message>
+        <message><source>To save without the microphone, turn off audio merging.</source><translation>Для сохранения без микрофона отключите объединение звука.</translation></message>
+        <message><source>Accent color</source><translation>Акцентный цвет</translation></message>
+        <message><source>Choose color</source><translation>Выбрать цвет</translation></message>
+        <message><source>Done</source><translation>Готово</translation></message>
+        <message><source>Unsaved changes</source><translation>Несохранённые изменения</translation></message>
+        <message><source>Save changes before leaving this page?</source><translation>Сохранить изменения перед переходом?</translation></message>
+        <message><source>If you don't save, changes on this page will be lost.</source><translation>Если не сохранять, изменения на этой странице будут потеряны.</translation></message>
+        <message><source>Save</source><translation>Сохранить</translation></message>
+        <message><source>Discard</source><translation>Не сохранять</translation></message>
+        <message><source>Instant save duration (seconds)</source><translation>Длительность быстрого сохранения (секунды)</translation></message>
+        <message><source>Could not save settings</source><translation>Не удалось сохранить настройки</translation></message>
+        <message><source>Duration</source><translation>Длительность</translation></message>
+        <message><source>Filename</source><translation>Название файла</translation></message>
+        <message><source>Path</source><translation>Путь</translation></message>
+        <message><source>Custom text</source><translation>Свой текст</translation></message>
+        <message><source>Replace default message</source><translation>Заменить стандартное сообщение</translation></message>
+        <message><source>Notifications</source><translation>Уведомления</translation></message>
+        <message><source>Position</source><translation>Расположение</translation></message>
+        <message><source>Top right</source><translation>Справа сверху</translation></message>
+        <message><source>Top left</source><translation>Слева сверху</translation></message>
+        <message><source>Bottom right</source><translation>Справа снизу</translation></message>
+        <message><source>Bottom left</source><translation>Слева снизу</translation></message>
+        <message><source>Success message</source><translation>Текст при успешном сохранении</translation></message>
+        <message><source>Leave empty to use the default message</source><translation>Оставьте пустым для стандартного текста</translation></message>
+        <message><source>Save notification settings</source><translation>Сохранить настройки уведомлений</translation></message>
+        <message><source>Notification settings saved</source><translation>Настройки уведомлений сохранены</translation></message>
+        <message><source>Could not save notification settings</source><translation>Не удалось сохранить настройки уведомлений</translation></message>
+        <message>
+            <location filename="../ui/Main.qml" line="14" />
+            <location filename="../ui/Main.qml" line="335" />
+            <source>Saving replay…</source>
+            <translation>Сохранение повтора…</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="22" />
+            <source>DesktopReplay</source>
+            <translation>DesktopReplay</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="242" />
+            <source>%1 min</source>
+            <translation>%1 мин</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="242" />
+            <source>%1 s</source>
+            <translation>%1 с</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="257" />
+            <source>Up to 12 presets, in seconds, separated by commas. Range: 1–1800.</source>
+            <translation>До 12 вариантов в секундах через запятую. Диапазон: 1–1800.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="266" />
+            <source>Replay presets in seconds</source>
+            <translation>Варианты длительности в секундах</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="277" />
+            <source>Save presets</source>
+            <translation>Сохранить варианты</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="281" />
+            <source>Presets saved</source>
+            <translation>Варианты сохранены</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="286" />
+            <location filename="../ui/Main.qml" line="1115" />
+            <source>Reset fields</source>
+            <translation>Сбросить поля</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="310" />
+            <source>Save a replay</source>
+            <translation>Сохранить повтор</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="388" />
+            <source>%1 s available · end fixed at menu opening</source>
+            <translation>Доступно %1 с · конец зафиксирован при открытии меню</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="393" />
+            <source>Quick durations · press 1–9 (0 selects preset 10)</source>
+            <translation>Быстрый выбор · нажмите 1–9 (0 выбирает вариант 10)</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="418" />
+            <source>Custom</source>
+            <translation>Своя длительность</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="428" />
+            <source>Custom duration in seconds</source>
+            <translation>Своя длительность в секундах</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="434" />
+            <source>seconds</source>
+            <translation>секунд</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="438" />
+            <source>Entire available clip (%1 s)</source>
+            <translation>Весь доступный фрагмент (%1 с)</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="446" />
+            <source>Enter a whole number from 1 to 1800 seconds.</source>
+            <translation>Введите целое число от 1 до 1800 секунд.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="448" />
+            <source>The buffer is shorter. All %1 available seconds will be saved.</source>
+            <translation>Буфер короче. Будут сохранены все доступные %1 с.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="449" />
+            <source>The start may extend to the previous keyframe. Time spent in this menu is excluded.</source>
+            <translation>Начало может сдвинуться к предыдущему ключевому кадру. Время в этом меню не записывается.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="452" />
+            <source>Hide preset editor</source>
+            <translation>Скрыть редактор вариантов</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="452" />
+            <source>Edit presets</source>
+            <translation>Изменить варианты</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="461" />
+            <source>Cancel</source>
+            <translation>Отмена</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="464" />
+            <source>Save clip</source>
+            <translation>Сохранить фрагмент</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="494" />
+            <location filename="../ui/Main.qml" line="572" />
+            <source>Overview</source>
+            <translation>Обзор</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="495" />
+            <location filename="../ui/Main.qml" line="573" />
+            <source>Video</source>
+            <translation>Видео</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="496" />
+            <location filename="../ui/Main.qml" line="574" />
+            <source>Save replays</source>
+            <translation>Сохранение повторов</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="497" />
+            <location filename="../ui/Main.qml" line="575" />
+            <source>Replay buffer</source>
+            <translation>Буфер повторов</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="498" />
+            <location filename="../ui/Main.qml" line="898" />
+            <source>Audio</source>
+            <translation>Звук</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="499" />
+            <source>Hotkeys</source>
+            <translation>Горячие клавиши</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="500" />
+            <location filename="../ui/Main.qml" line="575" />
+            <source>Application</source>
+            <translation>Приложение</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="533" />
+            <source>●  Recording</source>
+            <translation>●  Запись</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="533" />
+            <source>●  Buffer inactive</source>
+            <translation>●  Буфер выключен</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="582" />
+            <source>Your recent desktop activity, ready to save.</source>
+            <translation>Последние действия на рабочем столе готовы к сохранению.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="583" />
+            <source>Configure capture frame rate and encoding performance.</source>
+            <translation>Настройте частоту кадров и кодирование.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="584" />
+            <source>Choose clip lengths and find your saved recordings.</source>
+            <translation>Выберите длительность и откройте сохранённые записи.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="585" />
+            <source>Set the in-memory history and its hard memory limit.</source>
+            <translation>Настройте длительность истории и ограничение памяти.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="586" />
+            <source>Appearance, version and diagnostics.</source>
+            <translation>Внешний вид, версия и диагностика.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="592" />
+            <source>Recording to memory</source>
+            <translation>Запись в память</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="592" />
+            <source>Replay buffer inactive</source>
+            <translation>Буфер повторов выключен</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="593" />
+            <source>Available history</source>
+            <translation>Доступная история</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="593" />
+            <source> seconds</source>
+            <translation> с</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="594" />
+            <source>Memory used</source>
+            <translation>Использовано памяти</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="595" />
+            <location filename="../ui/Main.qml" line="914" />
+            <source>System audio</source>
+            <translation>Системный звук</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="595" />
+            <location filename="../ui/Main.qml" line="596" />
+            <source>Not recording</source>
+            <translation>Не записывается</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="596" />
+            <location filename="../ui/Main.qml" line="978" />
+            <source>Microphone</source>
+            <translation>Микрофон</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="601" />
+            <source>Save %1</source>
+            <translation>Сохранить %1</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="606" />
+            <location filename="../ui/Main.qml" line="623" />
+            <source>Choose duration…</source>
+            <translation>Выбрать длительность…</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="611" />
+            <source>Capture status</source>
+            <translation>Состояние захвата</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="612" />
+            <location filename="../ui/Main.qml" line="646" />
+            <source>Monitor</source>
+            <translation>Монитор</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="613" />
+            <source>Resolution / encoder</source>
+            <translation>Разрешение / кодировщик</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="614" />
+            <source>Capture</source>
+            <translation>Захват</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="615" />
+            <location filename="../ui/Main.qml" line="640" />
+            <source>Export queue</source>
+            <translation>Очередь сохранения</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="615" />
+            <source>%1 pending</source>
+            <translation>В очереди: %1</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="615" />
+            <source>No pending exports</source>
+            <translation>Очередь пуста</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="619" />
+            <source>Clip lengths</source>
+            <translation>Длительность фрагментов</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="621" />
+            <location filename="../ui/Main.qml" line="1085" />
+            <source>Selective save</source>
+            <translation>Сохранение с выбором</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="622" />
+            <source>%1 opens a menu and fixes the clip end immediately.</source>
+            <translation>%1 открывает меню и сразу фиксирует конец фрагмента.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="625" />
+            <location filename="../ui/Main.qml" line="1074" />
+            <source>Instant save</source>
+            <translation>Мгновенное сохранение</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="629" />
+            <source>Duration presets</source>
+            <translation>Варианты длительности</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="634" />
+            <source>Saved recordings</source>
+            <translation>Сохранённые записи</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="636" />
+            <source>Destination</source>
+            <translation>Папка сохранения</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="638" />
+            <location filename="../ui/Main.qml" line="859" />
+            <location filename="../ui/Main.qml" line="860" />
+            <source>Open folder</source>
+            <translation>Открыть папку</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="644" />
+            <source>Capture and encoding</source>
+            <translation>Захват и кодирование</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="647" />
+            <source>Changing the monitor restarts capture and clears replay history.</source>
+            <translation>Смена монитора перезапускает захват и очищает историю.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="655" />
+            <source>Frame rate</source>
+            <translation>Частота кадров</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="656" />
+            <source>Changes restart capture and clear the current replay history.</source>
+            <translation>Изменения перезапускают захват и очищают историю.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="664" />
+            <source>Video bitrate</source>
+            <translation>Битрейт видео</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="665" />
+            <source>Target bitrate used by the replay encoder.</source>
+            <translation>Целевой битрейт кодировщика.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="672" />
+            <source> Mbps</source>
+            <translation> Мбит/с</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="691" />
+            <source>Resolution</source>
+            <translation>Разрешение</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="692" />
+            <source>Output size; non-native modes scale the captured image.</source>
+            <translation>Размер видео; другие режимы масштабируют изображение.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="701" />
+            <source>Rate control</source>
+            <translation>Управление битрейтом</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="702" />
+            <source>CBR keeps bitrate steady; VBR allows peaks; CQP targets constant quality.</source>
+            <translation>CBR поддерживает постоянный битрейт, VBR допускает пики, CQP сохраняет постоянное качество.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="704" />
+            <source>CBR</source>
+            <translation>CBR</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="704" />
+            <source>VBR</source>
+            <translation>VBR</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="704" />
+            <source>CQP</source>
+            <translation>CQP</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="710" />
+            <source>Encoder</source>
+            <translation>Кодировщик</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="711" />
+            <source>Auto tries available hardware encoders, then software fallback.</source>
+            <translation>Автовыбор использует доступный аппаратный кодировщик или программный.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="721" />
+            <source>Apply video settings</source>
+            <translation>Применить настройки видео</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="736" />
+            <source>Video settings applied; replay history restarted</source>
+            <translation>Настройки видео применены; история очищена</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="738" />
+            <source>Could not apply video settings</source>
+            <translation>Не удалось применить настройки видео</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="745" />
+            <source>Buffer limits</source>
+            <translation>Ограничения буфера</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="747" />
+            <source>Maximum history</source>
+            <translation>Максимальная длительность</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="748" />
+            <source>The buffer holds encoded video and audio in memory.</source>
+            <translation>Буфер хранит закодированные видео и звук в памяти.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="756" />
+            <location filename="../ui/Main.qml" line="803" />
+            <source> s</source>
+            <translation> с</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="775" />
+            <source>Memory limit</source>
+            <translation>Ограничение памяти</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="776" />
+            <source>Hard limit for replay packets; actual history can be shorter.</source>
+            <translation>Жёсткий предел памяти; фактическая история может быть короче.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="785" />
+            <source> MiB</source>
+            <translation> МиБ</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="803" />
+            <source>Currently buffered</source>
+            <translation>Сейчас в буфере</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="804" />
+            <source>Memory in use</source>
+            <translation>Занято памяти</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="808" />
+            <source>The configured memory limit may shorten the requested history at the current bitrate.</source>
+            <translation>При текущем битрейте ограничение памяти может сократить историю.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="815" />
+            <source>Apply buffer settings</source>
+            <translation>Применить настройки буфера</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="821" />
+            <source>Buffer settings applied; history restarted</source>
+            <translation>Настройки буфера применены; история очищена</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="821" />
+            <source>Buffer settings saved</source>
+            <translation>Настройки буфера сохранены</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="823" />
+            <source>Could not apply buffer settings</source>
+            <translation>Не удалось применить настройки буфера</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="826" />
+            <source>Applying while recording clears the current history.</source>
+            <translation>Применение во время записи очищает текущую историю.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="831" />
+            <source>Appearance</source>
+            <translation>Внешний вид</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="833" />
+            <source>Language</source>
+            <translation>Язык</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="834" />
+            <source>Restart the application to apply</source>
+            <translation>Для применения перезапустите приложение</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="842" />
+            <source>Theme</source>
+            <translation>Тема</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="843" />
+            <source>Applied immediately</source>
+            <translation>Применяется сразу</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="845" />
+            <source>Dark</source>
+            <translation>Тёмная</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="846" />
+            <source>Light</source>
+            <translation>Светлая</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="852" />
+            <source>About</source>
+            <translation>О программе</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="854" />
+            <source>Qt runtime</source>
+            <translation>Версия Qt</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="858" />
+            <source>Diagnostics</source>
+            <translation>Диагностика</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="859" />
+            <source>Settings</source>
+            <translation>Настройки</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="860" />
+            <source>Logs</source>
+            <translation>Журналы</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="906" />
+            <source>Choose desktop sound and microphone audio for your replays</source>
+            <translation>Выберите системный звук и микрофон для записей</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="917" />
+            <location filename="../ui/Main.qml" line="980" />
+            <source>Status</source>
+            <translation>Состояние</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="919" />
+            <location filename="../ui/Main.qml" line="981" />
+            <source>Capturing: %1</source>
+            <translation>Записывается: %1</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="920" />
+            <source>Audio capture is not running</source>
+            <translation>Захват звука не запущен</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="923" />
+            <location filename="../ui/Main.qml" line="987" />
+            <source>Enabled</source>
+            <translation>Включено</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="924" />
+            <source>Include desktop audio in saved replays</source>
+            <translation>Добавлять системный звук в записи</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="926" />
+            <location filename="../ui/Main.qml" line="990" />
+            <source>On</source>
+            <translation>Вкл.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="926" />
+            <location filename="../ui/Main.qml" line="990" />
+            <source>Off</source>
+            <translation>Выкл.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="932" />
+            <source>Output device</source>
+            <translation>Устройство вывода</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="933" />
+            <location filename="../ui/Main.qml" line="997" />
+            <source>System default is resolved when capture starts</source>
+            <translation>Устройство по умолчанию определяется при запуске захвата</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="942" />
+            <location filename="../ui/Main.qml" line="1006" />
+            <source>Volume</source>
+            <translation>Громкость</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="943" />
+            <source>Gain applied before encoding</source>
+            <translation>Усиление перед кодированием</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="956" />
+            <location filename="../ui/Main.qml" line="1014" />
+            <source> %</source>
+            <translation> %</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="963" />
+            <source>Bitrate</source>
+            <translation>Битрейт</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="964" />
+            <source>AAC-LC, 48 kHz, stereo</source>
+            <translation>AAC-LC, 48 кГц, стерео</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="983" />
+            <source>Not capturing. %1</source>
+            <translation>Не записывается. %1</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="984" />
+            <source>Microphone is off</source>
+            <translation>Микрофон выключен</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="988" />
+            <source>Mix your voice with desktop sound in one audio track</source>
+            <translation>Смешивать голос и системный звук в одной дорожке</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="996" />
+            <source>Input device</source>
+            <translation>Устройство ввода</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1020" />
+            <location filename="../ui/Main.qml" line="1028" />
+            <location filename="../ui/Main.qml" line="1104" />
+            <source>Apply</source>
+            <translation>Применить</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1023" />
+            <source>Restart replay buffer</source>
+            <translation>Перезапустить буфер</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1025" />
+            <source>Applying restarts the replay buffer and discards footage buffered so far</source>
+            <translation>Применение перезапустит буфер и удалит накопленную историю</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1026" />
+            <source>The current audio configuration is already active</source>
+            <translation>Текущие настройки звука уже применены</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1039" />
+            <source>Audio settings applied; check capture status above</source>
+            <translation>Настройки звука применены; проверьте состояние захвата выше</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1040" />
+            <source>Could not apply audio settings; see diagnostics</source>
+            <translation>Не удалось применить настройки звука; проверьте диагностику</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1060" />
+            <source>Global hotkeys</source>
+            <translation>Глобальные горячие клавиши</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1067" />
+            <source>Enter a combination such as Ctrl+Shift+F10. Shortcuts work while another application is focused.</source>
+            <translation>Введите сочетание, например Ctrl+Shift+F10. Оно работает и в других приложениях.</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1072" />
+            <source>Save shortcuts</source>
+            <translation>Сохранить сочетания</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1075" />
+            <source>Save the configured replay duration</source>
+            <translation>Сохранить заданную длительность</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1081" />
+            <source>Instant save shortcut</source>
+            <translation>Сочетание мгновенного сохранения</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1086" />
+            <source>Open the clip duration chooser</source>
+            <translation>Открыть выбор длительности</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1092" />
+            <source>Selective save shortcut</source>
+            <translation>Сочетание выбора длительности</translation>
+        </message>
+        <message>
+            <location filename="../ui/Main.qml" line="1110" />
+            <source>Global shortcuts saved</source>
+            <translation>Сочетания сохранены</translation>
+        </message>
+    </context>
+    <context>
+        <name>dr::Application</name>
+        <message><source>System-only audio is unavailable. Try again after the buffer has recorded audio.</source><translation>Системный звук без микрофона недоступен. Повторите попытку после записи звука в буфер.</translation></message>
+        <message><source>To save without the microphone, turn off audio merging.</source><translation>Для сохранения без микрофона отключите объединение звука.</translation></message>
+        <message><source>Replay saved</source><translation>Запись сохранена!</translation></message>
+        <message><source>Duration: %1 s</source><translation>Длительность: %1 с</translation></message>
+        <message><source>Filename: %1</source><translation>Название файла: %1</translation></message>
+        <message><source>Path: %1</source><translation>Путь: %1</translation></message>
+        <message><source>The buffer was shorter than requested.</source><translation>Буфер был короче запрошенной длительности.</translation></message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="84" />
+            <location filename="../src/app/Application.cpp" line="97" />
+            <source>System default</source>
+            <translation>По умолчанию</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="87" />
+            <location filename="../src/app/Application.cpp" line="103" />
+            <source> (default)</source>
+            <translation> (по умолчанию)</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="92" />
+            <source>Unavailable saved microphone</source>
+            <translation>Сохранённый микрофон недоступен</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="147" />
+            <source>Replay saved: %1 s of the requested %2 s (the buffer was shorter): %3</source>
+            <translation>Повтор сохранён: %1 с из запрошенных %2 с (буфер был короче): %3</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="155" />
+            <source>Replay saved (%1 s): %2</source>
+            <translation>Повтор сохранён (%1 с): %2</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="159" />
+            <source>Replay export failed: %1</source>
+            <translation>Не удалось сохранить повтор: %1</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="199" />
+            <source>Both global shortcuts are active.</source>
+            <translation>Оба сочетания активны.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="210" />
+            <source>Enter two different shortcuts with Ctrl, Alt, Shift or Win and a letter, digit, function or navigation key.</source>
+            <translation>Введите два разных сочетания с Ctrl, Alt, Shift или Win и буквой, цифрой, функциональной или навигационной клавишей.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="219" />
+            <source>Previous shortcuts retained.</source>
+            <translation>Прежние сочетания сохранены.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="229" />
+            <source>Could not save settings. Previous shortcuts retained.</source>
+            <translation>Не удалось сохранить настройки. Прежние сочетания сохранены.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="592" />
+            <source>system default</source>
+            <translation>по умолчанию</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="718" />
+            <source>Could not save presets. Previous settings retained.</source>
+            <translation>Не удалось сохранить варианты. Прежние настройки сохранены.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="730" />
+            <location filename="../src/app/Application.cpp" line="1044" />
+            <source>The replay buffer is not running yet.</source>
+            <translation>Буфер повторов не запущен.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="739" />
+            <location filename="../src/app/Application.cpp" line="1063" />
+            <source>Snapshot failed: %1</source>
+            <translation>Не удалось создать снимок буфера: %1</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="749" />
+            <location filename="../src/app/Application.cpp" line="1077" />
+            <source>This build has no video encoding support.</source>
+            <translation>Эта сборка не поддерживает кодирование видео.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="777" />
+            <source>The selection expired or its duration is invalid.</source>
+            <translation>Время выбора истекло или длительность недопустима.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="810" />
+            <source> — primary</source>
+            <translation> — основной</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="1048" />
+            <source>The replay export queue is not available.</source>
+            <translation>Очередь сохранения недоступна.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="1086" />
+            <source>The replay export queue or snapshot is not available.</source>
+            <translation>Очередь сохранения или снимок буфера недоступны.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.cpp" line="1102" />
+            <source>The export queue is full. Try again when the current save finishes.</source>
+            <translation>Очередь заполнена. Повторите попытку после завершения сохранения.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.hpp" line="150" />
+            <source>Auto</source>
+            <translation>Авто</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.hpp" line="150" />
+            <source>NVIDIA NVENC</source>
+            <translation>NVIDIA NVENC</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.hpp" line="150" />
+            <source>AMD AMF</source>
+            <translation>AMD AMF</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.hpp" line="150" />
+            <source>Intel Quick Sync</source>
+            <translation>Intel Quick Sync</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.hpp" line="150" />
+            <source>Software</source>
+            <translation>Программный</translation>
+        </message>
+        <message>
+            <location filename="../src/app/Application.hpp" line="154" />
+            <source>Native</source>
+            <translation>Исходное</translation>
+        </message>
+    </context>
+    <context>
+        <name>dr::GlobalHotkey</name>
+        <message>
+            <location filename="../src/app/GlobalHotkey.cpp" line="164" />
+            <source>Invalid shortcut or duplicate registration: %1</source>
+            <translation>Недопустимое или повторяющееся сочетание: %1</translation>
+        </message>
+        <message>
+            <location filename="../src/app/GlobalHotkey.cpp" line="181" />
+            <source>Shortcut %1 could not be registered (Windows error %2). It may be in use by another application.</source>
+            <translation>Не удалось зарегистрировать %1 (ошибка Windows %2). Возможно, сочетание занято другим приложением.</translation>
+        </message>
+        <message>
+            <location filename="../src/app/GlobalHotkey.cpp" line="192" />
+            <source> Compatibility hook enabled; both applications may respond. Choose another shortcut to avoid the conflict.</source>
+            <translation> Включён режим совместимости; оба приложения могут реагировать. Выберите другое сочетание.</translation>
+        </message>
+    </context>
+    <context>
+        <name>dr::ReplayExporter</name>
+        <message>
+            <location filename="../src/replay/ReplayExporter.cpp" line="97" />
+            <source>Cannot create the export directory: %1</source>
+            <translation>Не удалось создать папку сохранения: %1</translation>
+        </message>
+        <message>
+            <location filename="../src/replay/ReplayExporter.cpp" line="122" />
+            <source>Cannot rename the temporary file to the final name</source>
+            <translation>Не удалось переименовать временный файл</translation>
+        </message>
+    </context>
+    <context>
+        <name>ReplayDiskSpace</name>
+        <message><source>Not enough free disk space to save the replay. Required: approximately %1 MiB; available: %2 MiB. Free up space and try again.</source><translation>Недостаточно свободного места для сохранения повтора. Требуется примерно %1 МиБ, доступно %2 МиБ. Освободите место и повторите попытку.</translation></message>
+    </context>
+</TS>
