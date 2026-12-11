@@ -7,11 +7,11 @@
 #include <windows.h>
 
 #include <initguid.h>
+#include <mmdeviceapi.h>
 #include <propkeydef.h>
 #include <functiondiscoverykeys_devpkey.h>
 
 #include <combaseapi.h>
-#include <mmdeviceapi.h>
 #include <propvarutil.h>
 
 namespace dr {

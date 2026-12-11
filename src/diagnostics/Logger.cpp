@@ -55,7 +55,11 @@ bool initialize(const QString& directory, spdlog::level::level_enum level)
 
     try {
         auto fileSink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+#ifdef _WIN32
+            filePath.toStdWString(), kMaxFileBytes, kMaxFiles);
+#else
             filePath.toStdString(), kMaxFileBytes, kMaxFiles);
+#endif
 
         std::vector<spdlog::sink_ptr> sinks{fileSink};
 

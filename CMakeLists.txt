@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -61,7 +61,10 @@ add_library(dr_core STATIC
 )
 
 target_include_directories(dr_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dr_core PUBLIC Qt6::Core Qt6::Gui spdlog::spdlog)
+target_link_libraries(dr_core PUBLIC Qt6::Core Qt6::Gui spdlog::spdlog_header_only)
+if(WIN32)
+    target_compile_definitions(dr_core PUBLIC SPDLOG_WCHAR_FILENAMES)
+endif()
 
 target_compile_definitions(dr_core PUBLIC
     DR_APP_VERSION="${PROJECT_VERSION}"
@@ -297,6 +300,7 @@ if(DESKTOPREPLAY_BUILD_TESTS)
 
     add_executable(dr_tests
         src/app/GlobalHotkey.cpp
+        tests/unit/logger_tests.cpp
         tests/unit/hotkey_tests.cpp
         tests/unit/settings_tests.cpp
         tests/unit/replay_presets_tests.cpp
