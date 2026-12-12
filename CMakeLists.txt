@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -89,6 +89,7 @@ add_library(dr_capture STATIC
     src/graphics/D3D11Context.cpp
     src/graphics/CursorRenderer.cpp
     src/graphics/TextureSaver.cpp
+    src/graphics/GpuFrameComposer.cpp
 )
 
 target_include_directories(dr_capture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -97,6 +98,7 @@ target_link_libraries(dr_capture PUBLIC
     Qt6::Core
     Qt6::Gui
     d3d11
+    d2d1
     dxgi
     dxguid
     user32
@@ -158,6 +160,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
         src/replay/ReplaySelection.cpp
         src/replay/SnapshotExporter.cpp
     )
+    target_compile_definitions(dr_encode PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
     target_include_directories(dr_encode PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         "${DR_FFMPEG_ROOT}/include"
@@ -175,7 +178,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
     )
 
     if(WIN32)
-        target_link_libraries(dr_encode PUBLIC ole32 uuid propsys)
+        target_link_libraries(dr_encode PUBLIC ole32 uuid propsys d3d11)
     endif()
 
     if(MSVC)
@@ -215,6 +218,14 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
         target_compile_options(dr_buffer_probe PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
     endif()
     dr_deploy_ffmpeg_runtime(dr_buffer_probe)
+    add_executable(dr_gpu_replay_probe tools/GpuReplayProbe.cpp)
+    target_link_libraries(dr_gpu_replay_probe PRIVATE dr_capture dr_encode Qt6::Core Qt6::Gui)
+    dr_deploy_ffmpeg_runtime(dr_gpu_replay_probe)
+    dr_deploy_qt_runtime(dr_gpu_replay_probe)
+    add_executable(dr_d3d11_nvenc_probe tools/D3D11NvencProbe.cpp)
+    target_include_directories(dr_d3d11_nvenc_probe PRIVATE "${DR_FFMPEG_ROOT}/include")
+    target_link_libraries(dr_d3d11_nvenc_probe PRIVATE "${DR_AVCODEC_LIB}" "${DR_AVUTIL_LIB}" d3d11)
+    dr_deploy_ffmpeg_runtime(dr_d3d11_nvenc_probe)
     add_executable(dr_audio_probe tools/AudioProbe.cpp)
     target_link_libraries(dr_audio_probe PRIVATE dr_encode Qt6::Core Qt6::Gui)
     if(MSVC)

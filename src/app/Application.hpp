@@ -4,6 +4,7 @@
 
 #include "capture/CaptureManager.hpp"
 #include "graphics/TextureSaver.hpp"
+#include "graphics/GpuFrameComposer.hpp"
 #include "presentation/ThemeManager.hpp"
 #include "settings/SettingsManager.hpp"
 
@@ -260,6 +261,7 @@ private:
     ReplayExporter* m_exporter = nullptr;
     GlobalHotkey* m_hotkeys = nullptr;
     TextureReader m_frameReader;
+    GpuFrameComposer m_gpuComposer;
     QTimer m_statsTimer;
     QElapsedTimer m_lastSaveRequest;
     bool m_captureCursor = true;

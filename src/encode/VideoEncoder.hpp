@@ -15,6 +15,8 @@ struct AVFrame;
 struct AVPacket;
 struct AVStream;
 struct SwsContext;
+struct ID3D11Device;
+struct ID3D11Texture2D;
 
 namespace dr {
 
@@ -28,6 +30,7 @@ struct VideoStreamInfo {
 };
 
 struct VideoEncoderConfig {
+    ID3D11Device* d3dDevice = nullptr;
     QString outputPath;
     QSize size;
     int fps = 30;
@@ -59,6 +62,7 @@ public:
     static std::unique_ptr<VideoEncoder> create(const VideoEncoderConfig& config, QString* error);
 
     bool encodeFrame(const uint8_t* bgra, int stride, int64_t pts, QString* error);
+    bool encodeTexture(ID3D11Texture2D* texture, int64_t pts, QString* error);
     bool finish(QString* error);
 
     bool streaming() const { return static_cast<bool>(m_onPacket); }

@@ -1,6 +1,7 @@
 #include "encode/VideoEncoder.hpp"
 
 #include "diagnostics/Logger.hpp"
+#include <d3d11.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -8,6 +9,8 @@ extern "C" {
 #include <libavutil/avutil.h>
 #include <libavutil/error.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/opt.h>
 #include <libswscale/swscale.h>
 }
@@ -113,7 +116,8 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
 {
     QStringList attempts;
 
-    for (const QString& name : encoderCandidates(config.preferredEncoder)) {
+    const QStringList candidates = config.d3dDevice ? QStringList{QStringLiteral("h264_nvenc")} : encoderCandidates(config.preferredEncoder);
+    for (const QString& name : candidates) {
         const AVCodec* codec = avcodec_find_encoder_by_name(name.toUtf8().constData());
         if (codec == nullptr) {
             attempts.append(QStringLiteral("%1: not available in this FFmpeg build").arg(name));
@@ -149,7 +153,32 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
         context->color_primaries = AVCOL_PRI_BT709;
         context->color_trc = AVCOL_TRC_BT709;
 
-        const AVPixelFormat pixelFormat = supportedPixelFormat(context, codec);
+        AVPixelFormat pixelFormat = config.d3dDevice ? AV_PIX_FMT_D3D11 : supportedPixelFormat(context, codec);
+        if (config.d3dDevice) {
+            AVBufferRef* device = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+            int hr = device ? 0 : AVERROR(ENOMEM);
+            if (device) {
+                auto* hw = reinterpret_cast<AVHWDeviceContext*>(device->data);
+                auto* d3d = reinterpret_cast<AVD3D11VADeviceContext*>(hw->hwctx);
+                d3d->device = config.d3dDevice;
+                d3d->device->AddRef();
+                hr = av_hwdevice_ctx_init(device);
+            }
+            AVBufferRef* frames = hr >= 0 ? av_hwframe_ctx_alloc(device) : nullptr;
+            if (hr >= 0 && !frames) hr = AVERROR(ENOMEM);
+            if (frames) {
+                auto* f = reinterpret_cast<AVHWFramesContext*>(frames->data);
+                f->format = AV_PIX_FMT_D3D11; f->sw_format = AV_PIX_FMT_BGRA;
+                f->width = config.size.width(); f->height = config.size.height(); f->initial_pool_size = 8;
+                hr = av_hwframe_ctx_init(frames);
+            }
+            av_buffer_unref(&device);
+            if (hr < 0) {
+                attempts.append(QStringLiteral("D3D11 frame setup: %1").arg(avError(hr)));
+                av_buffer_unref(&frames); avcodec_free_context(&context); continue;
+            }
+            context->hw_frames_ctx = frames;
+        }
         if (pixelFormat == AV_PIX_FMT_NONE) {
             attempts.append(QStringLiteral("%1: no supported NV12/YUV420P input format").arg(name));
             avcodec_free_context(&context);
@@ -212,7 +241,12 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
         if (config.onPacket) {
             // Streaming mode: no muxer. Encoded packets are delivered to the
             // sink, typically the in-memory replay buffer.
-            if (!setupConversion(self, config, context, static_cast<int>(pixelFormat))) {
+            if (config.d3dDevice) {
+                self.m_packet = av_packet_alloc();
+                if (!self.m_packet) { avcodec_free_context(&context); continue; }
+                self.m_codec = context;
+                self.m_pixelFormat = static_cast<int>(pixelFormat);
+            } else if (!setupConversion(self, config, context, static_cast<int>(pixelFormat))) {
                 attempts.append(QStringLiteral("%1: cannot allocate the encoder frame").arg(name));
                 avcodec_free_context(&context);
                 continue;
@@ -398,6 +432,33 @@ bool VideoEncoder::encodeFrame(const uint8_t* bgra, int stride, int64_t pts, QSt
         return false;
     }
 
+    ++m_framesWritten;
+    return writeAvailablePackets(error);
+}
+
+bool VideoEncoder::encodeTexture(ID3D11Texture2D* texture, int64_t pts, QString* error)
+{
+    if (!texture || !m_codec || !m_codec->hw_frames_ctx) {
+        if (error) *error = QStringLiteral("D3D11 encoder is not initialised");
+        return false;
+    }
+    AVFrame* frame = av_frame_alloc();
+    if (!frame) { if (error) *error = QStringLiteral("Cannot allocate GPU frame"); return false; }
+    int result = av_hwframe_get_buffer(m_codec->hw_frames_ctx, frame, 0);
+    if (result >= 0) {
+        ID3D11Device* device = nullptr; texture->GetDevice(&device);
+        ID3D11DeviceContext* context = nullptr; device->GetImmediateContext(&context);
+        auto* dest = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
+        const UINT slice = static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1]));
+        context->CopySubresourceRegion(dest, D3D11CalcSubresource(0, slice, 1), 0, 0, 0, texture, 0, nullptr);
+        context->Release(); device->Release();
+        frame->pts = pts;
+        while ((result = avcodec_send_frame(m_codec, frame)) == AVERROR(EAGAIN)) {
+            if (!writeAvailablePackets(error)) { av_frame_free(&frame); return false; }
+        }
+    }
+    av_frame_free(&frame);
+    if (result < 0) { if (error) *error = QStringLiteral("D3D11 frame submission failed: %1").arg(avError(result)); return false; }
     ++m_framesWritten;
     return writeAvailablePackets(error);
 }

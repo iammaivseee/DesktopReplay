@@ -65,11 +65,17 @@ void download(QNetworkAccessManager* manager, const QUrl& url, const QByteArray&
         state->file.close();
         const bool ok = !state->failed && reply->error() == QNetworkReply::NoError
             && state->bytes == expectedSize && state->hash.result().toHex() == expected;
+        const QString detail = reply->error() != QNetworkReply::NoError
+            ? reply->errorString()
+            : QStringLiteral("%1 / %2 bytes; SHA-256: %3")
+                  .arg(state->bytes).arg(expectedSize)
+                  .arg(QString::fromLatin1(state->hash.result().toHex()));
         reply->deleteLater();
         if (!ok) {
             QMessageBox::warning(nullptr, QStringLiteral("DesktopReplay"),
-                *russian ? QStringLiteral("Не удалось скачать или проверить обновление.")
-                         : QStringLiteral("The update could not be downloaded or verified."));
+                (*russian ? QStringLiteral("Не удалось скачать или проверить обновление.")
+                          : QStringLiteral("The update could not be downloaded or verified."))
+                + QStringLiteral("\n\n") + detail);
             return;
         }
         if (QMessageBox::question(nullptr, QStringLiteral("DesktopReplay"),

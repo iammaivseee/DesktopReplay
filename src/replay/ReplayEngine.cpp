@@ -57,24 +57,10 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
     m_audioCallbacks.store(0, std::memory_order_relaxed);
     m_audioTimelineLogged.store(false, std::memory_order_relaxed);
 
-    VideoEncoderConfig encoderConfig;
-    encoderConfig.size = config.size;
-    encoderConfig.fps = config.fps;
-    encoderConfig.bitrateKbps = config.bitrateKbps;
-    encoderConfig.maxBitrateKbps = config.maxBitrateKbps;
-    encoderConfig.quality = config.quality;
-    encoderConfig.rateControl = config.rateControl;
-    encoderConfig.gopSeconds = config.gopSeconds;
-    encoderConfig.preferredEncoder = config.preferredEncoder;
-    encoderConfig.onPacket = [this](const AVPacket& packet) {
-        if (m_buffer == nullptr) {
-            return;
-        }
-        m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
-        m_buffer->trim(m_config.bufferSeconds, m_config.memoryLimitBytes);
-    };
-
-    m_encoder = VideoEncoder::create(encoderConfig, error);
+    m_gpuAttempted = false;
+    m_gpuActive = false;
+    m_latestGpu.Reset(); m_gpuDevice.Reset();
+    m_encoder = makeVideoEncoder(nullptr, error);
     if (!m_encoder) {
         m_buffer.reset();
         return false;
@@ -244,6 +230,49 @@ void ReplayEngine::stop()
     }
 }
 
+std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* device, QString* error)
+{
+    VideoEncoderConfig c;
+    c.size=m_config.size; c.fps=m_config.fps; c.bitrateKbps=m_config.bitrateKbps;
+    c.maxBitrateKbps=m_config.maxBitrateKbps; c.quality=m_config.quality;
+    c.rateControl=m_config.rateControl; c.gopSeconds=m_config.gopSeconds;
+    c.preferredEncoder=m_config.preferredEncoder; c.d3dDevice=device;
+    c.onPacket = [this](const AVPacket& packet) {
+        if (!m_buffer) return;
+        m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
+        m_buffer->trim(m_config.bufferSeconds, m_config.memoryLimitBytes);
+    };
+    return VideoEncoder::create(c, error);
+}
+
+bool ReplayEngine::gpuCandidate() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_running.load(std::memory_order_relaxed) && (m_gpuActive || (!m_gpuAttempted && m_encoderName == QStringLiteral("h264_nvenc")));
+}
+
+bool ReplayEngine::submitGpuFrame(ID3D11Device* device, ID3D11Texture2D* texture, QString* error)
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_running.load(std::memory_order_relaxed) || !device || !texture) return false;
+    if (!m_gpuAttempted) {
+        m_gpuAttempted = true;
+        auto gpu = makeVideoEncoder(device, error);
+        if (!gpu) return false;
+        m_encoder = std::move(gpu);
+        m_streamInfo = m_encoder->streamInfo();
+        m_gpuDevice = device;
+        m_gpuActive = true;
+        DR_LOG_INFO("Replay GPU path enabled: D3D11 -> NVENC");
+    }
+    if (!m_gpuActive || m_gpuDevice.Get() != device) return false;
+    m_latestGpu = texture;
+    m_latestFrame = QImage();
+    m_hasFrame = true;
+    m_cv.notify_one();
+    return true;
+}
+
 void ReplayEngine::submitFrame(const QImage& frame)
 {
     if (!m_running.load(std::memory_order_relaxed) || frame.isNull()) {
@@ -251,6 +280,8 @@ void ReplayEngine::submitFrame(const QImage& frame)
     }
 
     std::lock_guard lock(m_mutex);
+    m_gpuAttempted = true;
+    m_latestGpu.Reset();
     m_latestFrame = frame;
     m_hasFrame = true;
     m_cv.notify_one();
@@ -310,78 +341,61 @@ QString ReplayEngine::microphoneDeviceName() const
 void ReplayEngine::workerLoop()
 {
     QImage current;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> currentGpu;
     int64_t frameIndex = 0;
     QString error;
-
     while (true) {
+        bool switchToCpu = false;
         {
             std::unique_lock lock(m_mutex);
-            if (m_stopRequested) {
-                break;
-            }
-
-            if (current.isNull()) {
-                // Nothing captured yet: wait for the first frame and encode it
-                // immediately, so the buffer timeline starts as early as possible.
-                m_cv.wait_for(lock, std::chrono::milliseconds(100),
-                              [this] { return m_stopRequested || m_hasFrame; });
-                if (m_stopRequested) {
-                    break;
-                }
-                if (m_hasFrame) {
-                    current = std::move(m_latestFrame);
-                    m_hasFrame = false;
-                }
-                if (current.isNull()) {
-                    continue;
-                }
+            if (m_stopRequested) break;
+            if (current.isNull() && !currentGpu) {
+                m_cv.wait_for(lock, std::chrono::milliseconds(100), [this] { return m_stopRequested || m_hasFrame; });
+                if (m_stopRequested) break;
+                if (!m_hasFrame) continue;
             } else {
-                const qint64 deadlineMs = m_videoOriginNs.load(std::memory_order_relaxed) / 1000000
-                    + frameIndex * 1000 / m_config.fps;
+                const qint64 deadlineMs = m_videoOriginNs.load(std::memory_order_relaxed) / 1000000 + frameIndex * 1000 / m_config.fps;
                 const qint64 nowMs = m_clock.elapsed();
-                if (deadlineMs > nowMs) {
-                    m_cv.wait_for(lock, std::chrono::milliseconds(deadlineMs - nowMs),
-                                  [this] { return m_stopRequested; });
-                }
-                if (m_stopRequested) {
-                    break;
-                }
-                if (m_hasFrame) {
-                    current = std::move(m_latestFrame);  // QImage is implicitly shared
-                    m_hasFrame = false;
-                }
+                if (deadlineMs > nowMs) m_cv.wait_for(lock, std::chrono::milliseconds(deadlineMs - nowMs), [this] { return m_stopRequested; });
+                if (m_stopRequested) break;
+            }
+            if (m_hasFrame) {
+                current = std::move(m_latestFrame);
+                currentGpu = std::move(m_latestGpu);
+                m_hasFrame = false;
+                switchToCpu = m_gpuActive && !currentGpu && !current.isNull();
             }
         }
-
-        if (frameIndex == 0) {
-            // Audio packets are timestamped relative to this moment, so both
-            // streams share a zero point even if capture took a while to start.
-            m_videoOriginNs.store(m_clock.nsecsElapsed(), std::memory_order_relaxed);
-        }
-
-        if (!m_encoder->encodeFrame(current.constBits(), current.bytesPerLine(), frameIndex,
-                                    &error)) {
+        if (switchToCpu) {
+            QString ignored;
+            m_encoder->finish(&ignored);
+            auto replacement = makeVideoEncoder(nullptr, &error);
+            if (!replacement) { DR_LOG_ERROR("CPU fallback failed: {}", error.toStdString()); break; }
+            m_buffer->clear();
             {
                 std::lock_guard lock(m_mutex);
-                m_lastError = error;
+                m_encoder = std::move(replacement); m_streamInfo = m_encoder->streamInfo();
+                m_encoderName = m_encoder->encoderName(); m_gpuActive = false; m_gpuDevice.Reset();
             }
-            DR_LOG_ERROR("Replay encoding failed: {}", error.toStdString());
-            break;
+            DR_LOG_WARN("GPU path unavailable; replay buffer restarted using CPU frames");
+        }
+        if (frameIndex == 0) m_videoOriginNs.store(m_clock.nsecsElapsed(), std::memory_order_relaxed);
+        const bool ok = currentGpu ? m_encoder->encodeTexture(currentGpu.Get(), frameIndex, &error)
+                                   : m_encoder->encodeFrame(current.constBits(), current.bytesPerLine(), frameIndex, &error);
+        if (!ok) {
+            { std::lock_guard lock(m_mutex); m_lastError = error; }
+            DR_LOG_ERROR("Replay encoding failed: {}", error.toStdString()); break;
         }
         ++frameIndex;
     }
-
     if (m_encoder) {
         QString flushError;
         if (!m_encoder->finish(&flushError)) {
             std::lock_guard lock(m_mutex);
-            if (m_lastError.isEmpty()) {
-                m_lastError = flushError;
-            }
+            if (m_lastError.isEmpty()) m_lastError = flushError;
             DR_LOG_WARN("Replay encoder flush failed: {}", flushError.toStdString());
         }
     }
-
     m_running.store(false, std::memory_order_relaxed);
 }
 

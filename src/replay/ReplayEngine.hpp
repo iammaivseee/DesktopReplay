@@ -4,6 +4,8 @@
 #include "encode/VideoEncoder.hpp"
 #include "replay/ReplayBuffer.hpp"
 
+#include <d3d11.h>
+#include <wrl/client.h>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QSize>
@@ -65,6 +67,8 @@ public:
     // Called from the capture thread. Only the newest frame is kept, so slow
     // encoding can never grow memory without bound.
     void submitFrame(const QImage& frame);
+    bool gpuCandidate() const;
+    bool submitGpuFrame(ID3D11Device* device, ID3D11Texture2D* texture, QString* error);
 
     // Remuxes the tail of the buffer to MP4 without stopping the encoder.
     bool saveSnapshot(double seconds, const QString& path, QString* error);
@@ -95,6 +99,7 @@ public:
     QString microphoneDeviceName() const;
 
 private:
+    std::unique_ptr<VideoEncoder> makeVideoEncoder(ID3D11Device* device, QString* error);
     void workerLoop();
     void audioLoop();
 
@@ -123,6 +128,10 @@ private:
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
     QImage m_latestFrame;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_latestGpu;
+    Microsoft::WRL::ComPtr<ID3D11Device> m_gpuDevice;
+    bool m_gpuAttempted = false;
+    bool m_gpuActive = false;
     bool m_hasFrame = false;
     bool m_stopRequested = true;
     QString m_lastError;

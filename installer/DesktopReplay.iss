@@ -1,4 +1,4 @@
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 [Setup]
 AppId={{8C44943A-9D7B-4A88-A0EF-9105A1B53A33}
 AppName=DesktopReplay

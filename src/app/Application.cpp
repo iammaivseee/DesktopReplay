@@ -343,6 +343,11 @@ void Application::onCaptureFrame(const CaptureFrame& frame)
     }
 
     QString error;
+    if (m_replay->gpuCandidate()) {
+        auto gpuFrame = m_gpuComposer.compose(frame, m_replay->frameSize(), m_captureCursor, &error);
+        if (gpuFrame && m_replay->submitGpuFrame(frame.device.Get(), gpuFrame.Get(), &error)) return;
+        DR_LOG_WARN("D3D11 replay path unavailable; switching to CPU: {}", error.toStdString());
+    }
     QImage image = m_frameReader.read(frame.device.Get(), frame.deviceContext.Get(),
                                       frame.texture.Get(), &error);
     if (image.isNull()) {

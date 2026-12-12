@@ -1,8 +1,8 @@
 #include <windows.h>
 IDI_APP_ICON ICON "../../installer/DesktopReplay.ico"
 1 VERSIONINFO
- FILEVERSION 0,3,0,0
- PRODUCTVERSION 0,3,0,0
+ FILEVERSION 0,4,0,0
+ PRODUCTVERSION 0,4,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -12,9 +12,9 @@ BEGIN
         BEGIN
             VALUE "CompanyName", L"iammaivseee \x2022 HABIT\0"
             VALUE "FileDescription", "DesktopReplay\0"
-            VALUE "FileVersion", "0.3.0\0"
+            VALUE "FileVersion", "0.4.0\0"
             VALUE "ProductName", "DesktopReplay\0"
-            VALUE "ProductVersion", "0.3.0\0"
+            VALUE "ProductVersion", "0.4.0\0"
         END
     END
     BLOCK "VarFileInfo"
