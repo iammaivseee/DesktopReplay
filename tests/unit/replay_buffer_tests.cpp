@@ -61,7 +61,7 @@ TEST(ReplayBuffer, PushesPacketsAndReportsStats)
     EXPECT_EQ(stats.gopCount, 3u);
     EXPECT_EQ(stats.firstPts, 0);
     EXPECT_EQ(stats.lastPts, 89);
-    EXPECT_NEAR(stats.durationSeconds, 89.0 / 30.0, 1e-6);
+    EXPECT_NEAR(stats.durationSeconds, 90.0 / 30.0, 1e-6);
     EXPECT_GT(stats.memoryBytes, 0u);
     EXPECT_EQ(stats.evictedPackets, 0u);
 }
@@ -121,9 +121,10 @@ TEST(ReplayBuffer, SnapshotStartsAtKeyframeCoveringRequest)
 
     const std::vector<ReplayPacketPtr> snapshot = buffer.snapshotLastSeconds(1.0);
 
-    ASSERT_EQ(snapshot.size(), 60u);
+    // The last frame occupies [89, 90). A one-second clip starts at 60.
+    ASSERT_EQ(snapshot.size(), 30u);
     EXPECT_TRUE(snapshot.front()->keyframe);
-    EXPECT_EQ(snapshot.front()->packet->pts, 30);
+    EXPECT_EQ(snapshot.front()->packet->pts, 60);
     EXPECT_EQ(snapshot.back()->packet->pts, 89);
 }
 
@@ -137,6 +138,44 @@ TEST(ReplayBuffer, SnapshotFallsBackToOldestKeyframe)
     ASSERT_EQ(snapshot.size(), 90u);
     EXPECT_EQ(snapshot.front()->packet->pts, 0);
     EXPECT_TRUE(snapshot.front()->keyframe);
+}
+
+TEST(ReplayBuffer, SharesBudgetAndDropsOnlyAudioOlderThanRetainedVideo)
+{
+    ReplayBuffer video(1, 30), mix(1, 48000, false), system(1, 48000, false);
+    pushFrames(video, 0, 90, 30);
+    for (int pts : {0, 24000, 48000, 72000, 96000, 120000}) {
+        AVPacket* p = makePacket(pts, true, 32);
+        ASSERT_NE(p, nullptr);
+        mix.push(*p, 0, 1);
+        system.push(*p, 0, 1);
+        av_packet_free(&p);
+    }
+    const auto frozen = mix.snapshotFromPts(0);
+    const auto limit = video.stats().memoryBytes;
+    video.trimWithAudio(60, limit, &mix, &system);
+    EXPECT_EQ(video.stats().firstPts, 30);
+    EXPECT_EQ(mix.stats().firstPts, 48000);
+    EXPECT_EQ(system.stats().firstPts, 48000);
+    EXPECT_LE(video.stats().memoryBytes + mix.stats().memoryBytes + system.stats().memoryBytes, limit);
+    EXPECT_EQ(frozen.front()->packet->pts, 0);
+    video.trimWithAudio(1, 0, &mix, &system);
+    EXPECT_EQ(video.stats().firstPts, 60);
+    EXPECT_EQ(mix.stats().firstPts, 96000);
+    EXPECT_EQ(system.stats().firstPts, 96000);
+    EXPECT_EQ(system.stats().gopCount, 2u);
+}
+
+TEST(ReplayBuffer, RetainsDecodableVideoWhenAudioAlreadyExceedsLimit)
+{
+    ReplayBuffer video, audio(1, 48000, false);
+    pushFrames(video, 0, 90, 30);
+    pushFrames(audio, 0, 3, 1);
+    video.trimWithAudio(60, 1, &audio, nullptr);
+    EXPECT_EQ(video.stats().gopCount, 1u);
+    EXPECT_EQ(video.stats().firstPts, 60);
+    EXPECT_EQ(audio.stats().packetCount, 0u);
+    EXPECT_EQ(audio.stats().memoryBytes, 0u);
 }
 
 TEST(ReplayBuffer, SnapshotReturnsEmptyWithoutKeyframes)
@@ -160,6 +199,35 @@ TEST(ReplayBuffer, SnapshotSharesPacketsWithoutCopying)
     for (size_t index = 0; index < first.size(); ++index) {
         EXPECT_EQ(first[index].get(), second[index].get());
     }
+}
+
+TEST(ReplayBuffer, CompactsOversizedBuffersWithoutLosingTimingOrSideData)
+{
+    ReplayBuffer buffer;
+    AVPacket* packet = makePacket(120, true, 1024 * 1024);
+    ASSERT_NE(packet, nullptr);
+    packet->duration = 2;
+    packet->data += 32;
+    packet->size = 256;
+    packet->data[0] = 0x31;
+    auto* side = av_packet_new_side_data(packet, AV_PKT_DATA_STRINGS_METADATA, 4);
+    ASSERT_NE(side, nullptr);
+    side[0] = 0x42;
+    buffer.push(*packet, 0, 1);
+    auto frozen = buffer.snapshotLastSeconds(1);
+    ASSERT_EQ(frozen.size(), 1u);
+    const auto* copy = frozen.front()->packet;
+    EXPECT_NE(copy->data, packet->data);
+    av_packet_free(&packet);
+    EXPECT_LT(buffer.stats().memoryBytes, 1024u);
+    EXPECT_EQ(copy->size, 256);
+    EXPECT_EQ(copy->pts, 120);
+    EXPECT_EQ(copy->duration, 2);
+    EXPECT_EQ(copy->data[0], 0x31);
+    EXPECT_EQ(copy->data[255], 0x5a);
+    ASSERT_EQ(copy->side_data_elems, 1);
+    EXPECT_EQ(copy->side_data[0].data[0], 0x42);
+    EXPECT_EQ(buffer.snapshotLastSeconds(1).front().get(), frozen.front().get());
 }
 
 TEST(ReplayBuffer, SnapshotIgnoresPreviousSessions)

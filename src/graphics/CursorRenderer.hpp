@@ -26,4 +26,7 @@ CursorVisual renderCursorShape(const uint8_t* data, size_t size,
 void drawCursor(QImage& target, const QImage& cursor, const QPoint& hotspot,
                 const QPoint& position);
 
+// Blend only the cursor footprint in a packed, limited-range BT.709 NV12 frame.
+void drawCursorNv12(QByteArray& target, QSize size, const QImage& cursor, QPoint topLeft);
+
 }  // namespace dr

@@ -9,6 +9,30 @@
 
 using namespace dr;
 
+TEST(CursorRenderer, Nv12BlendsOnlyVisiblePixelsAndSharedChroma)
+{
+    QByteArray pixels(24, char(16));
+    std::fill(pixels.begin() + 16, pixels.end(), char(128));
+    QImage cursor(2, 2, QImage::Format_ARGB32);
+    cursor.fill(Qt::red);
+    drawCursorNv12(pixels, {4, 4}, cursor, {-1, -1});
+    EXPECT_EQ(uchar(pixels[0]), 63);
+    for (int i = 1; i < 16; ++i) EXPECT_EQ(uchar(pixels[i]), 16);
+    EXPECT_EQ(uchar(pixels[16]), 122);
+    EXPECT_EQ(uchar(pixels[17]), 156);
+    for (int i = 18; i < 24; ++i) EXPECT_EQ(uchar(pixels[i]), 128);
+    cursor.fill(qRgba(255, 255, 255, 128));
+    drawCursorNv12(pixels, {4, 4}, cursor, {3, 3});
+    EXPECT_EQ(uchar(pixels[15]), 126);
+    const auto original = pixels;
+    cursor.fill(Qt::transparent);
+    drawCursorNv12(pixels, {4, 4}, cursor, {1, 1});
+    cursor.fill(Qt::white);
+    drawCursorNv12(pixels, {4, 4}, cursor, {4, 0});
+    drawCursorNv12(pixels, {4, 3}, cursor, {0, 0});
+    EXPECT_EQ(pixels, original);
+}
+
 namespace {
 
 DXGI_OUTDUPL_POINTER_SHAPE_INFO pointerInfo(UINT type, UINT width, UINT height, UINT pitch,

@@ -1,8 +1,12 @@
-#define AppVersion "0.4.0"
+#define AppVersion "0.5.0"
+#ifndef StageDir
+#define StageDir "..\out\installer-stage"
+#endif
 [Setup]
 AppId={{8C44943A-9D7B-4A88-A0EF-9105A1B53A33}
 AppName=DesktopReplay
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
 AppPublisher=iammaivseee • HABIT
 DefaultDirName={autopf}\DesktopReplay
 DefaultGroupName=DesktopReplay
@@ -36,7 +40,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Files]
 Source: "..\speexdsp-1.2.1\COPYING"; DestDir: "{app}\licenses"; DestName: "SpeexDSP.txt"; Flags: ignoreversion
-Source: "..\out\installer-stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\DesktopReplay"; Filename: "{app}\DesktopReplay.exe"

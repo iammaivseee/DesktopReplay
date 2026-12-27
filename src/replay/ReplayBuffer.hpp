@@ -55,6 +55,8 @@ public:
     // Drops the oldest complete GOPs until both limits are satisfied. For a
     // non-GOP-aligned buffer it drops individual packets.
     void trim(double maxDurationSeconds, size_t maxMemoryBytes);
+    // Share the live history budget across video, mixed and optional system-only AAC.
+    void trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mixed, ReplayBuffer* systemOnly);
 
     // Returns a decodable range covering at least the requested duration. The
     // range always starts with a keyframe and never copies packet payloads.
@@ -68,12 +70,13 @@ public:
 
 private:
     double durationSecondsLocked() const;
-    size_t secondKeyframeIndexLocked() const;
-    void evictFirstGopLocked();
+    void popFrontLocked();
+    void discardAudioBefore(int64_t firstVideoPts, int videoNum, int videoDen);
 
     mutable std::mutex m_mutex;
     std::deque<ReplayPacketPtr> m_packets;
     size_t m_memoryBytes = 0;
+    size_t m_keyframes = 0;
     uint64_t m_evicted = 0;
     int m_timeBaseNum = 1;
     int m_timeBaseDen = 30;

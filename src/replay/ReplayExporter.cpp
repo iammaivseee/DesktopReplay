@@ -2,6 +2,7 @@
 
 #include "diagnostics/Logger.hpp"
 #include "replay/ReplayNaming.hpp"
+#include "replay/ReplaySelection.hpp"
 #include "replay/ReplayDiskSpace.hpp"
 #include "replay/SnapshotExporter.hpp"
 
@@ -59,15 +60,6 @@ void ReplayExporter::shutdown()
     }
 }
 
-double ReplayExporter::durationSeconds(const ReplayExportJob& job)
-{
-    if (job.packets.empty() || job.streamInfo.timeBaseDen <= 0) {
-        return 0.0;
-    }
-    return static_cast<double>(job.packets.size()) * job.streamInfo.timeBaseNum
-           / static_cast<double>(job.streamInfo.timeBaseDen);
-}
-
 void ReplayExporter::workerLoop()
 {
     for (;;) {
@@ -90,7 +82,7 @@ void ReplayExporter::workerLoop()
 
 void ReplayExporter::runJob(const ReplayExportJob& job)
 {
-    const double actualSeconds = durationSeconds(job);
+    const double actualSeconds = frozenReplayDuration(job);
 
     QDir directory(job.outputDirectory);
     if (!directory.exists() && !directory.mkpath(QStringLiteral("."))) {

@@ -4,7 +4,6 @@
 #include "settings/ReplayPresets.hpp"
 #include "capture/MonitorManager.hpp"
 #include "diagnostics/Logger.hpp"
-#include "graphics/CursorRenderer.hpp"
 #ifdef DR_HAS_ENCODING
 #include "audio/AudioDeviceManager.hpp"
 #include "replay/ReplayEngine.hpp"
@@ -47,15 +46,23 @@ Application::Application(QObject* parent)
     m_selectionTimer.setSingleShot(true);
     connect(&m_selectionTimer, &QTimer::timeout, this, &Application::cancelSelectiveSave);
     m_statsTimer.setInterval(500);
-    connect(&m_statsTimer, &QTimer::timeout, this, &Application::replayStatsChanged);
+    connect(&m_statsTimer, &QTimer::timeout, this, [this] {
+#ifdef DR_HAS_ENCODING
+        // Stop the surviving worker (and WASAPI) after a terminal error.
+        // Recovering DXGI sessions still count as running.
+        if (m_replay && !replayActive()) {
+            m_recordingError = m_replay->lastError();
+            if (m_recordingError.isEmpty()) m_recordingError = m_capture.lastError();
+            stopRecording();
+        }
+#endif
+        emit replayStatsChanged();
+    });
 }
 
 Application::~Application()
 {
-#ifdef DR_HAS_ENCODING
-    delete m_replay;
-    m_replay = nullptr;
-#endif
+    stopRecording();
 }
 
 bool Application::initialize()
@@ -124,17 +131,14 @@ bool Application::initialize()
 
     registerHotkeys(settings.hotkeys, true);
 
-    const QString monitorId = settings.video.monitorId;
-    if (settings.general.autoEnableReplayBuffer) {
-        startReplayEngine(monitorId);
-    } else {
-        DR_LOG_INFO("Replay buffer is disabled in settings");
-    }
-
 #ifdef DR_HAS_ENCODING
-    if (m_replay != nullptr && m_replay->isRunning()) {
-        m_capture.setFrameCallback([this](const CaptureFrame& frame) { onCaptureFrame(frame); });
-    }
+    // stopRecording() joins this thread before the replay engine is replaced.
+    m_capture.setFrameCallback([this](const CaptureFrame& frame) {
+        if (m_replay) m_pipeline.submit(*m_replay, frame, m_captureCursor);
+    });
+    m_capture.setBeforeAcquire([this] {
+        if (m_replay) m_pipeline.beforeAcquire(*m_replay);
+    });
 
     m_exporter = new ReplayExporter(this);
     connect(m_exporter, &ReplayExporter::exportFinished, this,
@@ -158,11 +162,10 @@ bool Application::initialize()
     DR_LOG_INFO("Replay export queue started (max 4 pending jobs)");
 #endif
 
-    QString captureError;
-    if (m_capture.start(monitorId, &captureError)) {
-        DR_LOG_INFO("Screen capture requested for monitor id '{}'", monitorId.toStdString());
+    if (settings.general.autoEnableReplayBuffer) {
+        startReplayEngine(settings.video.monitorId);
     } else {
-        DR_LOG_WARN("Screen capture is unavailable: {}", captureError.toStdString());
+        DR_LOG_INFO("Replay buffer is disabled in settings");
     }
 
     m_statsTimer.start();
@@ -230,6 +233,16 @@ bool Application::applyHotkeys(const QString& instant, const QString& selective)
     return true;
 }
 
+void Application::stopRecording()
+{
+    m_capture.stop();
+#ifdef DR_HAS_ENCODING
+    delete m_replay;
+    m_replay = nullptr;
+#endif
+    m_pipeline = {};
+}
+
 void Application::shutdown()
 {
     cancelSelectiveSave();
@@ -242,31 +255,31 @@ void Application::shutdown()
         m_exporter->shutdown();
     }
 #endif
-    m_capture.stop();
-
-#ifdef DR_HAS_ENCODING
-    if (m_replay != nullptr) {
-        m_replay->stop();
-        delete m_replay;
-        m_replay = nullptr;
-    }
-#endif
+    stopRecording();
 }
 
 void Application::startReplayEngine(const QString& monitorId)
 {
 #ifdef DR_HAS_ENCODING
-    const AppSettings& settings = m_settings.settings();
-
-    const QList<MonitorInfo> monitors = MonitorManager::enumerate();
-    MonitorInfo monitor;
-    if (!MonitorManager::resolve(monitorId, monitors, &monitor)) {
-        DR_LOG_WARN("Replay buffer not started: the selected monitor is unavailable");
-        return;
+    m_recordingError.clear();
+    if (!m_capture.start(monitorId, &m_recordingError, [this](const MonitorInfo& monitor, QString* error) {
+            return prepareEncoder(monitor, error);
+        })) {
+        DR_LOG_WARN("Replay buffer not started: {}", m_recordingError.toStdString());
     }
+#else
+    Q_UNUSED(monitorId);
+    DR_LOG_WARN("Replay buffer is unavailable: this build has no video encoding support");
+#endif
+}
 
+#ifdef DR_HAS_ENCODING
+bool Application::prepareEncoder(const MonitorInfo& monitor, QString* error)
+{
+    const AppSettings& settings = m_settings.settings();
     m_capture.setFrameRateLimit(settings.video.fps);
     ReplayEngineConfig config;
+    config.captureVendorId = monitor.adapterVendorId;
     config.size = settings.video.nativeResolution
         ? monitor.resolution : QSize(settings.video.width, settings.video.height);
     config.fps = settings.video.fps;
@@ -311,65 +324,17 @@ void Application::startReplayEngine(const QString& monitorId)
     }
 
     ReplayEngine* engine = new ReplayEngine();
-    QString error;
-    if (!engine->start(config, &error)) {
-        DR_LOG_WARN("Replay buffer is unavailable: {}", error.toStdString());
+    if (!engine->start(config, error)) {
         delete engine;
-        return;
+        return false;
     }
-    {
-        std::lock_guard lock(m_replayMutex);
-        m_replay = engine;
-    }
+    m_replay = engine;
     DR_LOG_INFO("Replay buffer records the last {} s in RAM ({} MiB limit, {} fps)",
                 settings.replayBuffer.maxDurationSeconds, settings.replayBuffer.memoryLimitMiB,
                 settings.video.fps);
-#else
-    Q_UNUSED(monitorId);
-    DR_LOG_WARN("Replay buffer is unavailable: this build has no video encoding support");
-#endif
+    return true;
 }
-
-void Application::onCaptureFrame(const CaptureFrame& frame)
-{
-    if (!frame.hasNewImage) {
-        return;
-    }
-#ifdef DR_HAS_ENCODING
-    std::lock_guard replayLock(m_replayMutex);
-    if (m_replay == nullptr || !m_replay->isRunning() || !frame.texture || !frame.device
-        || !frame.deviceContext) {
-        return;
-    }
-
-    QString error;
-    if (m_replay->gpuCandidate()) {
-        auto gpuFrame = m_gpuComposer.compose(frame, m_replay->frameSize(), m_captureCursor, &error);
-        if (gpuFrame && m_replay->submitGpuFrame(frame.device.Get(), gpuFrame.Get(), &error)) return;
-        DR_LOG_WARN("D3D11 replay path unavailable; switching to CPU: {}", error.toStdString());
-    }
-    QImage image = m_frameReader.read(frame.device.Get(), frame.deviceContext.Get(),
-                                      frame.texture.Get(), &error);
-    if (image.isNull()) {
-        DR_LOG_WARN("Cannot read the captured frame for the replay buffer: {}",
-                    error.toStdString());
-        return;
-    }
-
-    if (m_captureCursor && frame.cursorVisible && !frame.cursorImage.isNull()) {
-        drawCursor(image, frame.cursorImage, frame.cursorHotspot,
-                   QPoint(static_cast<int>(frame.cursorPosition.x),
-                          static_cast<int>(frame.cursorPosition.y)));
-    }
-    const QSize targetSize = m_replay->frameSize();
-    if (image.size() != targetSize) {
-        image = image.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    }
-    m_replay->submitFrame(image);
-#else
-    Q_UNUSED(frame);
 #endif
-}
 
 QString Application::version() const
 {
@@ -409,7 +374,7 @@ QString Application::logPath() const
 bool Application::replayActive() const
 {
 #ifdef DR_HAS_ENCODING
-    return m_replay != nullptr && m_replay->isRunning();
+    return m_replay != nullptr && m_replay->isRunning() && m_capture.isRunning();
 #else
     return false;
 #endif
@@ -432,7 +397,7 @@ QString Application::replayError() const
         return m_replay->lastError();
     }
 #endif
-    return {};
+    return m_recordingError;
 }
 
 double Application::replayBufferSeconds() const
@@ -575,7 +540,7 @@ int Application::audioBitrateKbps() const
 bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, int bitrateKbps,
                                      int inputIndex, bool microphoneEnabled, int microphoneVolume, bool mergeAudio, bool noiseSuppression, bool echoCancellation)
 {
-    const bool indexValid = deviceIndex >= 0 && deviceIndex < m_audioOutputIds.size();
+    if (deviceIndex < 0 || deviceIndex >= m_audioOutputIds.size()) return false;
     AudioSettings audio = m_settings.settings().audio;
     audio.systemAudioEnabled = enabled;
     audio.systemVolume = std::clamp(volume, 0, 100);
@@ -587,7 +552,7 @@ bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, 
     audio.noiseSuppression = noiseSuppression;
     audio.echoCancellation = echoCancellation;
     audio.bitrateKbps = std::clamp(bitrateKbps, 64, 320);
-    if (indexValid && deviceIndex > 0) {
+    if (deviceIndex > 0) {
         audio.followDefaultDevice = false;
         audio.outputDeviceId = m_audioOutputIds.at(deviceIndex);
     } else {
@@ -611,34 +576,18 @@ bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, 
                 enabled, deviceLabel.toStdString(), audio.systemVolume, audio.bitrateKbps);
 
 #ifdef DR_HAS_ENCODING
-    bool restartOk = true;
-    const bool wasRunning = m_replay != nullptr && m_replay->isRunning();
-    if (wasRunning) {
-        // The capture thread calls into m_replay, so pause capture before the
-        // engine object is replaced.
-        m_capture.stop();
-        {
-            std::lock_guard lock(m_replayMutex);
-            m_replay->stop();
-            delete m_replay;
-            m_replay = nullptr;
-        }
-        startReplayEngine(m_settings.settings().video.monitorId);
-        QString captureError;
-        if (m_capture.start(m_settings.settings().video.monitorId, &captureError)) {
-            DR_LOG_INFO("Replay buffer restarted to apply the new audio configuration");
-        } else {
-            restartOk = false;
-            DR_LOG_WARN("Screen capture could not restart after the audio change: {}",
-                        captureError.toStdString());
-        }
+    const bool restartOk = !replayActive() || restartRecording();
+    if (!restartOk) {
+        m_settings.setSettings(previous);
+        if (!m_settings.save()) DR_LOG_WARN("Could not restore audio settings");
+        if (!restartRecording()) DR_LOG_WARN("Previous audio configuration could not restart");
     }
 #endif
 
     emit audioSettingsChanged();
     emit replayStatsChanged();
 #ifdef DR_HAS_ENCODING
-    return restartOk && (!wasRunning || (m_replay && m_replay->isRunning()));
+    return restartOk;
 #else
     return true;
 #endif
@@ -809,8 +758,11 @@ void Application::requestSelectiveSave()
         emit replaySaveFinished(false, tr("Snapshot failed: %1").arg(error), {});
         return;
     }
-    // Bound audio to the frozen video endpoint as well.
-    *snapshot = selectFrozenReplay(*snapshot, frozenReplayDuration(*snapshot));
+    // createSnapshotWithAudio already bounds both tracks to the video endpoint.
+    m_selectionHasMicrophone = m_replay->recordedMicrophone();
+    m_selectionHasSystem = m_replay->recordedSystemAudio();
+    m_selectionAudioMerged = m_selectionHasMicrophone && m_selectionHasSystem
+        && m_settings.settings().audio.mergeAudio;
     m_selection = std::move(snapshot);
     m_selectionTimer.start(m_settings.settings().selectiveSave.menuTimeoutSeconds * 1000);
     emit selectiveSaveChanged();
@@ -835,6 +787,7 @@ void Application::cancelSelectiveSave()
 #ifdef DR_HAS_ENCODING
     if (!m_selection) return;
     m_selection.reset();
+    m_selectionHasMicrophone = m_selectionHasSystem = m_selectionAudioMerged = false;
 #endif
     emit selectiveSaveChanged();
     emit selectiveSaveClosed();
@@ -847,19 +800,17 @@ bool Application::saveSelectiveReplay(double seconds, bool includeMicrophone)
         emit replaySaveFinished(false, tr("The selection expired or its duration is invalid."), {});
         return false;
     }
-    if (!includeMicrophone && m_settings.settings().audio.mergeAudio && m_settings.settings().audio.microphoneEnabled) {
+    if (!includeMicrophone && m_selectionAudioMerged) {
         emit replaySaveFinished(false, tr("To save without the microphone, turn off audio merging."), {});
         return false;
     }
-    ReplayExportJob job = selectFrozenReplay(*m_selection, seconds);
-    if (!includeMicrophone && m_settings.settings().audio.microphoneEnabled) {
-        if (job.micPackets.empty()) {
-            emit replaySaveFinished(false, tr("System-only audio is unavailable. Try again after the buffer has recorded audio."), {});
-            return false;
-        }
-        job.audioPackets = std::move(job.micPackets);
+    const auto audio = includeMicrophone || !m_selectionHasMicrophone ? ReplayAudioChoice::Primary
+        : m_selectionHasSystem ? ReplayAudioChoice::SystemOnly : ReplayAudioChoice::Silent;
+    ReplayExportJob job = selectFrozenReplay(*m_selection, seconds, audio);
+    if (audio == ReplayAudioChoice::SystemOnly && job.audioPackets.empty()) {
+        emit replaySaveFinished(false, tr("System-only audio is unavailable. Try again after the buffer has recorded audio."), {});
+        return false;
     }
-    job.micPackets.clear();
     if (!enqueueReplay(std::move(job), m_selectionTime)) return false;
     if (m_settings.settings().selectiveSave.rememberLastDuration) {
         const AppSettings previous = m_settings.settings();
@@ -936,19 +887,14 @@ bool Application::canUseVideoResolution(int resolutionIndex, int monitorIndex) c
 bool Application::setRecordingEnabled(bool enabled)
 {
 #ifdef DR_HAS_ENCODING
-    if (enabled == replayActive()) return true;
+    if (enabled && replayActive()) return true;
     if (enabled) {
-        m_capture.setFrameCallback([this](const CaptureFrame& frame) { onCaptureFrame(frame); });
         const bool ok = restartRecording();
         emit replayStatsChanged();
         return ok;
     }
     cancelSelectiveSave();
-    m_capture.stop();
-    {
-        std::lock_guard lock(m_replayMutex);
-        if (m_replay) { m_replay->stop(); delete m_replay; m_replay = nullptr; }
-    }
+    stopRecording();
     emit replayStatsChanged();
     return true;
 #else
@@ -960,19 +906,9 @@ bool Application::setRecordingEnabled(bool enabled)
 bool Application::restartRecording()
 {
 #ifdef DR_HAS_ENCODING
-    m_capture.stop();
-    {
-        std::lock_guard lock(m_replayMutex);
-        if (m_replay) { m_replay->stop(); delete m_replay; m_replay = nullptr; }
-    }
+    stopRecording();
     startReplayEngine(m_settings.settings().video.monitorId);
-    QString error;
-    if (!m_replay || !m_replay->isRunning()
-        || !m_capture.start(m_settings.settings().video.monitorId, &error)) {
-        DR_LOG_WARN("Recording restart failed: {}", error.toStdString());
-        if (m_replay) m_replay->stop();
-        return false;
-    }
+    if (!replayActive()) return false;
 #endif
     return true;
 }
@@ -1051,36 +987,14 @@ bool Application::applyReplayBufferSettings(int durationSeconds, int memoryLimit
         return false;
     }
 
-    bool wasRunning = false;
-#ifdef DR_HAS_ENCODING
-    wasRunning = m_replay != nullptr && m_replay->isRunning();
-    if (wasRunning) {
-        m_capture.stop();
-        {
-            std::lock_guard lock(m_replayMutex);
-            if (m_replay != nullptr) {
-                m_replay->stop();
-                delete m_replay;
-                m_replay = nullptr;
-            }
-        }
-        startReplayEngine(m_settings.settings().video.monitorId);
-        QString captureError;
-        if (!m_capture.start(m_settings.settings().video.monitorId, &captureError)) {
-            DR_LOG_WARN("Capture could not restart after buffer settings change: {}",
-                        captureError.toStdString());
-            emit replayBufferSettingsChanged();
-            emit replayStatsChanged();
-            return false;
-        }
-        if (m_replay == nullptr || !m_replay->isRunning()) {
-            emit replayBufferSettingsChanged();
-            emit replayStatsChanged();
-            return false;
-        }
-        DR_LOG_INFO("Replay buffer restarted to apply buffer settings");
+    if (replayActive() && !restartRecording()) {
+        m_settings.setSettings(previous);
+        if (!m_settings.save()) DR_LOG_WARN("Could not restore buffer settings");
+        restartRecording();
+        emit replayBufferSettingsChanged();
+        emit replayStatsChanged();
+        return false;
     }
-#endif
     emit replayBufferSettingsChanged();
     emit replayStatsChanged();
     return true;
@@ -1088,24 +1002,7 @@ bool Application::applyReplayBufferSettings(int durationSeconds, int memoryLimit
 
 void Application::toggleReplayBuffer()
 {
-#ifdef DR_HAS_ENCODING
-    if (m_replay != nullptr && m_replay->isRunning()) {
-        m_capture.stop();
-        m_replay->stop();
-        delete m_replay;
-        m_replay = nullptr;
-        DR_LOG_INFO("Replay buffer stopped from the tray menu");
-    } else {
-        startReplayEngine(m_settings.settings().video.monitorId);
-        QString captureError;
-        if (!m_capture.start(m_settings.settings().video.monitorId, &captureError)) {
-            DR_LOG_WARN("Screen capture could not restart: {}", captureError.toStdString());
-        }
-    }
-    emit replayStatsChanged();
-#else
-    DR_LOG_WARN("Replay buffer toggle is unavailable in this build");
-#endif
+    setRecordingEnabled(!replayActive());
 }
 
 void Application::openReplayFolder()
@@ -1160,12 +1057,11 @@ bool Application::saveReplay(double seconds)
     std::vector<ReplayPacketPtr> packets;
     VideoStreamInfo streamInfo;
     std::vector<ReplayPacketPtr> audioPackets;
-    std::vector<ReplayPacketPtr> micPackets;
     AudioStreamInfo audioInfo;
     int64_t audioStartPts = 0;
     QString error;
     if (!m_replay->createSnapshotWithAudio(seconds, &packets, &streamInfo, &audioPackets,
-                                           &audioInfo, &audioStartPts, &error, &micPackets)) {
+                                           &audioInfo, &audioStartPts, &error)) {
         DR_LOG_WARN("Replay snapshot failed: {}", error.toStdString());
         emit replaySaveFinished(false, tr("Snapshot failed: %1").arg(error), QString());
         return false;

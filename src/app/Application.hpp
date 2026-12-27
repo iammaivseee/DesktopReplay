@@ -3,8 +3,7 @@
 #include <QScreen>
 
 #include "capture/CaptureManager.hpp"
-#include "graphics/TextureSaver.hpp"
-#include "graphics/GpuFrameComposer.hpp"
+#include "replay/ReplayFramePipeline.hpp"
 #include "presentation/ThemeManager.hpp"
 #include "settings/SettingsManager.hpp"
 
@@ -13,8 +12,6 @@
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
-
-#include <mutex>
 
 namespace dr {
 
@@ -92,6 +89,8 @@ class Application : public QObject {
     Q_PROPERTY(bool closeToTray READ closeToTray CONSTANT)
     Q_PROPERTY(bool startMinimized READ startMinimized CONSTANT)
     Q_PROPERTY(double selectiveSaveSeconds READ selectiveSaveSeconds NOTIFY selectiveSaveChanged)
+    Q_PROPERTY(bool selectionHasMicrophone READ selectionHasMicrophone NOTIFY selectiveSaveChanged)
+    Q_PROPERTY(bool selectionAudioMerged READ selectionAudioMerged NOTIFY selectiveSaveChanged)
     Q_PROPERTY(QList<int> replayPresets READ replayPresets NOTIFY replayPresetsChanged)
     Q_PROPERTY(bool customDurationEnabled READ customDurationEnabled CONSTANT)
     Q_PROPERTY(bool entireBufferEnabled READ entireBufferEnabled CONSTANT)
@@ -201,6 +200,8 @@ public:
     Q_INVOKABLE bool saveSelectiveReplay(double seconds, bool includeMicrophone);
     Q_INVOKABLE void cancelSelectiveSave();
     double selectiveSaveSeconds() const;
+    bool selectionHasMicrophone() const { return m_selectionHasMicrophone; }
+    bool selectionAudioMerged() const { return m_selectionAudioMerged; }
     QList<int> replayPresets() const { return m_settings.settings().selectiveSave.presetsSeconds; }
     bool customDurationEnabled() const { return m_settings.settings().selectiveSave.customDurationEnabled; }
     bool entireBufferEnabled() const { return m_settings.settings().selectiveSave.saveEntireBufferEnabled; }
@@ -250,18 +251,20 @@ private:
     bool enqueueReplay(ReplayExportJob job, const QDateTime& requestedAt);
     bool registerHotkeys(const HotkeySettings& hotkeys, bool allowFallback);
     void startReplayEngine(const QString& monitorId);
+#ifdef DR_HAS_ENCODING
+    bool prepareEncoder(const MonitorInfo& monitor, QString* error);
+#endif
     bool restartRecording();
-    void onCaptureFrame(const CaptureFrame& frame);
 
     SettingsManager m_settings;
     ThemeManager m_themeManager;
     CaptureManager m_capture;
     ReplayEngine* m_replay = nullptr;
-    mutable std::mutex m_replayMutex;  // guards the pointer used by the capture thread
+    QString m_recordingError;
     ReplayExporter* m_exporter = nullptr;
     GlobalHotkey* m_hotkeys = nullptr;
-    TextureReader m_frameReader;
-    GpuFrameComposer m_gpuComposer;
+    ReplayFramePipeline m_pipeline;
+    void stopRecording();
     QTimer m_statsTimer;
     QElapsedTimer m_lastSaveRequest;
     bool m_captureCursor = true;
@@ -275,6 +278,9 @@ private:
 #ifdef DR_HAS_ENCODING
     std::unique_ptr<ReplayExportJob> m_selection;
 #endif
+    bool m_selectionHasMicrophone = false;
+    bool m_selectionHasSystem = false;
+    bool m_selectionAudioMerged = false;
     QDateTime m_selectionTime;
     QTimer m_selectionTimer;
 };

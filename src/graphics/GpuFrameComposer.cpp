@@ -3,17 +3,18 @@
 #include <d3d11_4.h>
 using Microsoft::WRL::ComPtr;
 namespace dr {
-ComPtr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& frame, const QSize& size,
-                                                   bool cursor, QString* error)
+std::shared_ptr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& frame, const QSize& size,
+                                                   bool cursor, bool* busy, QString* error)
 {
-    auto fail = [&](HRESULT hr) -> ComPtr<ID3D11Texture2D> {
+    if (busy) *busy = false;
+    auto fail = [&](HRESULT hr) -> std::shared_ptr<ID3D11Texture2D> {
         if (error) *error = QStringLiteral("GPU composition failed: 0x%1").arg(static_cast<unsigned long>(hr), 8, 16, QLatin1Char('0'));
         return {};
     };
     if (!frame.device || !frame.deviceContext || !frame.texture || size.isEmpty()) return fail(E_INVALIDARG);
     HRESULT hr = S_OK;
     if (m_device.Get() != frame.device.Get()) {
-        m_d2d.Reset(); m_d2dDevice.Reset(); m_factory.Reset(); m_device.Reset();
+        *this = {};
         ComPtr<ID3D11Multithread> mt;
         if (SUCCEEDED(frame.device.As(&mt))) mt->SetMultithreadProtected(TRUE);
         D2D1_FACTORY_OPTIONS options{};
@@ -28,48 +29,71 @@ ComPtr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& frame, con
         m_device = frame.device;
     }
     D3D11_TEXTURE2D_DESC sourceDesc{}; frame.texture->GetDesc(&sourceDesc);
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = sourceDesc.Width; desc.Height = sourceDesc.Height; desc.MipLevels = 1; desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-    ComPtr<ID3D11Texture2D> input, output;
-    hr = frame.device->CreateTexture2D(&desc, nullptr, &input);
-    if (FAILED(hr)) return fail(hr);
-    frame.deviceContext->CopyResource(input.Get(), frame.texture.Get());
-    desc.Width = static_cast<UINT>(size.width()); desc.Height = static_cast<UINT>(size.height());
-    hr = frame.device->CreateTexture2D(&desc, nullptr, &output);
-    if (FAILED(hr)) return fail(hr);
-    ComPtr<IDXGISurface> inSurface, outSurface;
-    hr = input.As(&inSurface); if (SUCCEEDED(hr)) hr = output.As(&outSurface);
-    if (FAILED(hr)) return fail(hr);
-    const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE);
-    const auto inProps = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, format, 96, 96);
-    const auto outProps = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, format, 96, 96);
-    ComPtr<ID2D1Bitmap1> inBitmap, outBitmap;
-    hr = m_d2d->CreateBitmapFromDxgiSurface(inSurface.Get(), &inProps, &inBitmap);
-    if (SUCCEEDED(hr)) hr = m_d2d->CreateBitmapFromDxgiSurface(outSurface.Get(), &outProps, &outBitmap);
-    if (FAILED(hr)) return fail(hr);
-    ComPtr<ID2D1Bitmap1> cursorBitmap;
-    QImage cursorImage;
-    if (cursor && frame.cursorVisible && !frame.cursorImage.isNull()) {
-        cursorImage = frame.cursorImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const auto cursorProps = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-        hr = m_d2d->CreateBitmap(D2D1::SizeU(cursorImage.width(), cursorImage.height()), cursorImage.constBits(),
-                                 static_cast<UINT>(cursorImage.bytesPerLine()), &cursorProps, &cursorBitmap);
-        if (FAILED(hr)) return fail(hr);
+    const QSize sourceSize(sourceDesc.Width, sourceDesc.Height);
+    if (m_sourceSize != sourceSize || m_outputSize != size) {
+        if (m_outputSize != size) m_pool = {};
+        m_input = {};
+        m_sourceSize = sourceSize;
+        m_outputSize = size;
     }
-    m_d2d->SetTarget(outBitmap.Get()); m_d2d->BeginDraw();
+    const auto init = [&](Surface& surface, QSize dimensions, bool target) -> HRESULT {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = dimensions.width(); desc.Height = dimensions.height();
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        Surface created;
+        HRESULT result = m_device->CreateTexture2D(&desc, nullptr, &created.texture);
+        ComPtr<IDXGISurface> dxgi;
+        if (SUCCEEDED(result)) result = created.texture.As(&dxgi);
+        const auto format = D2D1::PixelFormat(desc.Format, D2D1_ALPHA_MODE_IGNORE);
+        const auto props = D2D1::BitmapProperties1(target
+            ? D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW
+            : D2D1_BITMAP_OPTIONS_NONE, format, 96, 96);
+        if (SUCCEEDED(result)) result = m_d2d->CreateBitmapFromDxgiSurface(dxgi.Get(), &props, &created.bitmap);
+        if (SUCCEEDED(result)) surface = std::move(created);
+        return result;
+    };
+    std::shared_ptr<Surface> output;
+    for (auto& slot : m_pool) {
+        if (slot && slot.use_count() > 1) continue;
+        if (!slot) slot = std::make_shared<Surface>();
+        output = slot;
+        break;
+    }
+    if (!output) {
+        if (busy) *busy = true;
+        return {};
+    }
+    if (!output->texture && FAILED(hr = init(*output, size, true))) return fail(hr);
+    const bool scale = size != sourceSize;
+    if (scale && !m_input.texture && FAILED(hr = init(m_input, sourceSize, false))) return fail(hr);
+    frame.deviceContext->CopyResource(scale ? m_input.texture.Get() : output->texture.Get(), frame.texture.Get());
+    std::shared_ptr<ID3D11Texture2D> lease(output, output->texture.Get());
+    const bool drawCursor = cursor && frame.cursorVisible && !frame.cursorImage.isNull();
+    if (!scale && !drawCursor) return lease;
+    if (drawCursor && (!m_cursorBitmap || m_cursorKey != frame.cursorImage.cacheKey())) {
+        const auto image = frame.cursorImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+        m_cursorBitmap.Reset();
+        hr = m_d2d->CreateBitmap(D2D1::SizeU(image.width(), image.height()), image.constBits(),
+                                 static_cast<UINT>(image.bytesPerLine()), &props, &m_cursorBitmap);
+        if (FAILED(hr)) return fail(hr);
+        m_cursorKey = frame.cursorImage.cacheKey();
+    }
+    m_d2d->SetTarget(output->bitmap.Get());
+    m_d2d->BeginDraw();
     m_d2d->SetTransform(D2D1::Matrix3x2F::Scale(static_cast<float>(size.width()) / sourceDesc.Width,
                                                 static_cast<float>(size.height()) / sourceDesc.Height));
-    m_d2d->DrawBitmap(inBitmap.Get(), D2D1::RectF(0, 0, static_cast<float>(sourceDesc.Width), static_cast<float>(sourceDesc.Height)));
-    if (cursorBitmap) {
-        float x = static_cast<float>(frame.cursorPosition.x - frame.cursorHotspot.x());
-        float y = static_cast<float>(frame.cursorPosition.y - frame.cursorHotspot.y());
-        m_d2d->DrawBitmap(cursorBitmap.Get(), D2D1::RectF(x, y, x + cursorImage.width(), y + cursorImage.height()));
+    if (scale) m_d2d->DrawBitmap(m_input.bitmap.Get(), D2D1::RectF(0, 0, float(sourceDesc.Width), float(sourceDesc.Height)));
+    if (drawCursor) {
+        const float x = float(frame.cursorPosition.x - frame.cursorHotspot.x());
+        const float y = float(frame.cursorPosition.y - frame.cursorHotspot.y());
+        m_d2d->DrawBitmap(m_cursorBitmap.Get(), D2D1::RectF(x, y, x + frame.cursorImage.width(), y + frame.cursorImage.height()));
     }
     hr = m_d2d->EndDraw(); m_d2d->SetTarget(nullptr);
     if (FAILED(hr)) return fail(hr);
-    return output;
+    return lease;
 }
 }

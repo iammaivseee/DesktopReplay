@@ -105,4 +105,41 @@ void drawCursor(QImage& target, const QImage& cursor, const QPoint& hotspot,
     painter.drawImage(topLeft, cursor);
 }
 
+void drawCursorNv12(QByteArray& target, QSize size, const QImage& cursor, QPoint topLeft)
+{
+    const int w = size.width(), h = size.height();
+    if (size.isEmpty() || (w | h) & 1 || cursor.isNull()
+        || target.size() != qsizetype(w) * h * 3 / 2) return;
+    const QRect area = QRect(topLeft, cursor.size()).intersected(QRect(QPoint(), size));
+    if (area.isEmpty()) return;
+    const QImage image = cursor.convertToFormat(QImage::Format_ARGB32);
+    auto* yPlane = reinterpret_cast<uchar*>(target.data());
+    auto* uvPlane = yPlane + qsizetype(w) * h;
+    for (int by = area.top() & ~1; by <= area.bottom(); by += 2) {
+        for (int bx = area.left() & ~1; bx <= area.right(); bx += 2) {
+            int alpha = 0, u = 0, v = 0;
+            for (int y = qMax(by, area.top()); y <= qMin(by + 1, area.bottom()); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y - topLeft.y()));
+                for (int x = qMax(bx, area.left()); x <= qMin(bx + 1, area.right()); ++x) {
+                    const QRgb pixel = row[x - topLeft.x()];
+                    const int a = qAlpha(pixel);
+                    if (!a) continue;
+                    const int r = qRed(pixel), g = qGreen(pixel), b = qBlue(pixel);
+                    const int luma = 16 + ((187*r + 629*g + 63*b + 512) >> 10);
+                    auto& dst = yPlane[qsizetype(y) * w + x];
+                    dst = uchar((dst * (255 - a) + luma * a + 127) / 255);
+                    alpha += a;
+                    u += a * (128 + ((-103*r - 347*g + 450*b + 512) >> 10));
+                    v += a * (128 + ((450*r - 409*g - 41*b + 512) >> 10));
+                }
+            }
+            // Four luma samples share a single chroma pair, including at a clipped edge.
+            if (!alpha) continue;
+            auto* uv = uvPlane + qsizetype(by / 2) * w + bx;
+            uv[0] = uchar((uv[0] * (1020 - alpha) + u + 510) / 1020);
+            uv[1] = uchar((uv[1] * (1020 - alpha) + v + 510) / 1020);
+        }
+    }
+}
+
 }  // namespace dr

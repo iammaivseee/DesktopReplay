@@ -63,6 +63,7 @@ std::unique_ptr<AudioEncoder> AudioEncoder::create(const AudioEncoderConfig& con
     encoder->m_channels = config.channels;
     encoder->m_onPacket = config.onPacket;
     if (!encoder->openEncoder(config, error)) {
+        encoder->m_finished = true; // Never flush a partially initialised codec.
         return nullptr;
     }
     return encoder;
@@ -240,6 +241,25 @@ bool AudioEncoder::encode(const float* interleaved, int frames, int inputChannel
     return writeConverted(m_converted, converted, error);
 }
 
+bool AudioEncoder::resumeAt(int64_t pts, QString* error)
+{
+    if (error) error->clear();
+    if (m_finished || !m_swr || pts < m_nextPts + m_frameFill) {
+        if (error) *error = QStringLiteral("Invalid AAC resume timestamp");
+        return false;
+    }
+    swr_close(m_swr);
+    const int result = swr_init(m_swr);
+    if (result < 0) {
+        if (error) *error = avError(result);
+        return false;
+    }
+    m_frameFill = 0;
+    m_nextPts = pts;
+    m_ptsInitialised = true;
+    return true;
+}
+
 bool AudioEncoder::writeConverted(const uint8_t* const* planes, int samples, QString* error)
 {
     int consumed = 0;
@@ -248,6 +268,13 @@ bool AudioEncoder::writeConverted(const uint8_t* const* planes, int samples, QSt
         const int take = std::min(samples - consumed, capacity - m_frameFill);
         if (take <= 0) {
             break;
+        }
+        if (m_frameFill == 0) {
+            const int result = av_frame_make_writable(m_frame);
+            if (result < 0) {
+                if (error) *error = avError(result);
+                return false;
+            }
         }
         av_samples_copy(m_frame->extended_data, const_cast<uint8_t**>(planes), m_frameFill,
                         consumed, take, m_channels, m_codec->sample_fmt);
@@ -259,19 +286,24 @@ bool AudioEncoder::writeConverted(const uint8_t* const* planes, int samples, QSt
             m_nextPts += capacity;
             m_samplesWritten += capacity;
             m_frameFill = 0;
-            const int result = avcodec_send_frame(m_codec, m_frame);
-            if (result < 0 && result != AVERROR(EAGAIN)) {
-                if (error != nullptr) {
-                    *error = QStringLiteral("Cannot encode an audio frame: %1").arg(avError(result));
-                }
-                return false;
-            }
-            if (!drainPackets(error)) {
-                return false;
-            }
+            if (!sendFrame(m_frame, error)) return false;
         }
     }
     return true;
+}
+
+bool AudioEncoder::sendFrame(AVFrame* frame, QString* error)
+{
+    int result;
+    while ((result = avcodec_send_frame(m_codec, frame)) == AVERROR(EAGAIN)) {
+        // EAGAIN means the frame was not accepted. Drain and retry this frame.
+        if (!drainPackets(error)) return false;
+    }
+    if (result < 0 && !(frame == nullptr && result == AVERROR_EOF)) {
+        if (error) *error = QStringLiteral("Cannot submit AAC frame: %1").arg(avError(result));
+        return false;
+    }
+    return drainPackets(error);
 }
 
 bool AudioEncoder::drainPackets(QString* error)
@@ -343,29 +375,9 @@ bool AudioEncoder::finish(QString* error)
         m_nextPts += m_frame->nb_samples;
         m_samplesWritten += m_frame->nb_samples;
         m_frameFill = 0;
-        const int result = avcodec_send_frame(m_codec, m_frame);
-        if (result < 0 && result != AVERROR(EAGAIN)) {
-            if (error != nullptr) {
-                *error = QStringLiteral("Cannot flush the final audio frame: %1")
-                             .arg(avError(result));
-            }
-            return false;
-        }
+        if (!sendFrame(m_frame, error)) return false;
     }
-
-    if (m_codec != nullptr) {
-        const int result = avcodec_send_frame(m_codec, nullptr);
-        if (result < 0 && result != AVERROR_EOF) {
-            if (error != nullptr) {
-                *error = QStringLiteral("Cannot flush the AAC encoder: %1").arg(avError(result));
-            }
-            return false;
-        }
-        if (!drainPackets(error)) {
-            return false;
-        }
-    }
-    return true;
+    return !m_codec || sendFrame(nullptr, error);
 }
 
 AudioStreamInfo AudioEncoder::streamInfo() const

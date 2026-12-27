@@ -32,6 +32,19 @@ struct ReplayEngineConfig {
     int rateControl = 0;
     int gopSeconds = 2;
     QString preferredEncoder;
+    unsigned captureVendorId = 0;
+
+    // On hybrid laptops, prefer the integrated display adapter in Auto mode.
+    // Explicit user choices and the existing FFmpeg fallback chain still apply.
+    QString encoderForCapture() const {
+        if (!preferredEncoder.isEmpty()) return preferredEncoder;
+        switch (captureVendorId) {
+        case 0x8086: return QStringLiteral("h264_qsv");
+        case 0x10de: return QStringLiteral("h264_nvenc");
+        case 0x1002: return QStringLiteral("h264_amf");
+        default: return {};
+        }
+    }
     double bufferSeconds = 60.0;
     size_t memoryLimitBytes = 0;
 
@@ -68,7 +81,9 @@ public:
     // encoding can never grow memory without bound.
     void submitFrame(const QImage& frame);
     bool gpuCandidate() const;
-    bool submitGpuFrame(ID3D11Device* device, ID3D11Texture2D* texture, QString* error);
+    bool acceptsNv12() const;
+    void submitNv12(QByteArray pixels);
+    bool submitGpuFrame(ID3D11Device* device, std::shared_ptr<ID3D11Texture2D> texture, QString* error);
 
     // Remuxes the tail of the buffer to MP4 without stopping the encoder.
     bool saveSnapshot(double seconds, const QString& path, QString* error);
@@ -85,17 +100,21 @@ public:
                                  VideoStreamInfo* streamInfo,
                                  std::vector<ReplayPacketPtr>* audioPackets,
                                  AudioStreamInfo* audioInfo, int64_t* audioStartPts,
-                                 QString* error, std::vector<ReplayPacketPtr>* micPackets = nullptr) const;
+                                 QString* error, std::vector<ReplayPacketPtr>* systemOnlyPackets = nullptr) const;
 
     ReplayBufferStats stats() const;
     QString encoderName() const;
     QSize frameSize() const { return m_config.size; }
     QString lastError() const;
     bool isRunning() const { return m_running.load(std::memory_order_relaxed); }
+    uint64_t freshFrames() const { return m_freshFrames.load(std::memory_order_relaxed); }
     bool audioActive() const;
     QString audioDeviceName() const;
     float microphoneLevel() const { return m_micLevel.exchange(0.0f); }
     bool microphoneActive() const;
+    // Devices opened for this session, even if later disconnected.
+    bool recordedMicrophone() const { return bool(m_microphoneCapture); }
+    bool recordedSystemAudio() const { return bool(m_audioCapture); }
     QString microphoneDeviceName() const;
 
 private:
@@ -113,8 +132,8 @@ private:
 
     std::unique_ptr<ReplayBuffer> m_audioBuffer;
     std::unique_ptr<AudioEncoder> m_audioEncoder;
-    std::unique_ptr<ReplayBuffer> m_micBuffer;
-    std::unique_ptr<AudioEncoder> m_micEncoder;
+    std::unique_ptr<ReplayBuffer> m_systemOnlyBuffer;
+    std::unique_ptr<AudioEncoder> m_systemOnlyEncoder;
     std::unique_ptr<WasapiLoopback> m_audioCapture;
     std::unique_ptr<WasapiLoopback> m_microphoneCapture;
     std::unique_ptr<AudioMixer> m_audioMixer;
@@ -123,12 +142,12 @@ private:
     QString m_microphoneDeviceName;
     AudioStreamInfo m_audioInfo;
     QString m_audioDeviceName;
-    std::vector<float> m_audioScratch;
 
     mutable std::mutex m_mutex;
     std::condition_variable m_cv;
     QImage m_latestFrame;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_latestGpu;
+    std::shared_ptr<ID3D11Texture2D> m_latestGpu;
+    QByteArray m_latestNv12;
     Microsoft::WRL::ComPtr<ID3D11Device> m_gpuDevice;
     bool m_gpuAttempted = false;
     bool m_gpuActive = false;
@@ -139,11 +158,11 @@ private:
     std::mutex m_exportMutex;
     std::thread m_thread;
     std::atomic<bool> m_running{false};
+    std::atomic<uint64_t> m_freshFrames{0};
     std::atomic<bool> m_audioActive{false};
     mutable std::atomic<float> m_micLevel{0.0f};
     std::atomic<int64_t> m_videoOriginNs{-1};
     std::atomic<uint64_t> m_audioCallbacks{0};
-    std::atomic<bool> m_audioTimelineLogged{false};
 };
 
 }  // namespace dr

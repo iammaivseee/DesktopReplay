@@ -50,16 +50,20 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
     }
 
     m_config = config;
+    m_freshFrames.store(0, std::memory_order_relaxed);
+    m_micLevel.store(0.0f, std::memory_order_relaxed);
+    m_microphoneDeviceName.clear();
+    m_audioDeviceName.clear();
     m_buffer = std::make_unique<ReplayBuffer>(1, config.fps);
     m_lastError.clear();
     m_hasFrame = false;
     m_videoOriginNs.store(-1, std::memory_order_relaxed);
     m_audioCallbacks.store(0, std::memory_order_relaxed);
-    m_audioTimelineLogged.store(false, std::memory_order_relaxed);
 
     m_gpuAttempted = false;
     m_gpuActive = false;
-    m_latestGpu.Reset(); m_gpuDevice.Reset();
+    m_latestGpu.reset(); m_gpuDevice.Reset();
+    m_latestNv12.clear(); m_latestFrame = {};
     m_encoder = makeVideoEncoder(nullptr, error);
     if (!m_encoder) {
         m_buffer.reset();
@@ -91,25 +95,6 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
         m_audioEncoder = AudioEncoder::create(audioConfig, &audioError);
         if (m_audioEncoder) {
             m_audioInfo = m_audioEncoder->streamInfo();
-            if (!config.mergeAudio && config.microphoneEnabled) {
-                m_micBuffer = std::make_unique<ReplayBuffer>(1, config.audioSampleRate, false);
-                audioConfig.onPacket = [this](const AVPacket& packet) {
-                    if (m_micBuffer) {
-                        m_micBuffer->push(packet, m_clock.nsecsElapsed(), 1);
-                        m_micBuffer->trim(m_config.bufferSeconds, size_t{64} * 1024u * 1024u);
-                    }
-                };
-                m_micEncoder = AudioEncoder::create(audioConfig, &audioError);
-                if (!m_micEncoder) {
-                    if (error) *error = audioError;
-                    m_micBuffer.reset();
-                    m_audioEncoder.reset();
-                    m_audioBuffer.reset();
-                    m_encoder.reset();
-                    m_buffer.reset();
-                    return false;
-                }
-            }
             m_audioMixer = std::make_unique<AudioMixer>(config.audioSampleRate, config.audioChannels);
             auto startInput = [this, &audioError](bool microphone) {
                 auto& capture = microphone ? m_microphoneCapture : m_audioCapture;
@@ -152,6 +137,22 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
             };
             if (config.systemAudioEnabled) startInput(false);
             if (config.microphoneEnabled) startInput(true);
+            // A second AAC stream is only useful when both sources opened.
+            // Its contents are system sound alone for microphone-free exports.
+            if (!config.mergeAudio && m_audioCapture && m_microphoneCapture) {
+                m_systemOnlyBuffer = std::make_unique<ReplayBuffer>(1, config.audioSampleRate, false);
+                audioConfig.onPacket = [this](const AVPacket& packet) {
+                    m_systemOnlyBuffer->push(packet, m_clock.nsecsElapsed(), 1);
+                    m_systemOnlyBuffer->trim(m_config.bufferSeconds, size_t{64} * 1024u * 1024u);
+                };
+                m_systemOnlyEncoder = AudioEncoder::create(audioConfig, &audioError);
+                if (!m_systemOnlyEncoder) {
+                    if (error) *error = audioError;
+                    stop();
+                    m_buffer.reset();
+                    return false;
+                }
+            }
             if (m_audioCapture || m_microphoneCapture) {
                 m_audioActive.store(true, std::memory_order_relaxed);
                 m_audioStop.store(false, std::memory_order_relaxed);
@@ -182,6 +183,15 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
 
 void ReplayEngine::stop()
 {
+    m_audioStop.store(true, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(m_mutex);
+        m_stopRequested = true;
+    }
+    m_cv.notify_all();
+    // Video packet callbacks also trim the audio rings. Join before freeing them.
+    if (m_thread.joinable()) m_thread.join();
+    if (m_audioThread.joinable()) m_audioThread.join();
     if (m_microphoneCapture) {
         m_microphoneCapture->stop();
         m_microphoneCapture.reset();
@@ -190,15 +200,13 @@ void ReplayEngine::stop()
         m_audioCapture->stop();
         m_audioCapture.reset();
     }
-    m_audioStop.store(true, std::memory_order_relaxed);
-    if (m_audioThread.joinable()) m_audioThread.join();
     m_audioMixer.reset();
-    if (m_micEncoder) {
+    if (m_systemOnlyEncoder) {
         QString micError;
-        if (!m_micEncoder->finish(&micError)) DR_LOG_WARN("Microphone encoder flush failed: {}", micError.toStdString());
-        m_micEncoder.reset();
+        if (!m_systemOnlyEncoder->finish(&micError)) DR_LOG_WARN("System-only encoder flush failed: {}", micError.toStdString());
+        m_systemOnlyEncoder.reset();
     }
-    m_micBuffer.reset();
+    m_systemOnlyBuffer.reset();
     if (m_audioEncoder) {
         QString audioError;
         if (!m_audioEncoder->finish(&audioError)) {
@@ -207,23 +215,18 @@ void ReplayEngine::stop()
         m_audioEncoder.reset();
     }
     m_audioActive.store(false, std::memory_order_relaxed);
-
-    {
-        std::lock_guard lock(m_mutex);
-        m_stopRequested = true;
-    }
-    m_cv.notify_all();
-
-    if (m_thread.joinable()) {
-        m_thread.join();
-    }
-
+    m_latestGpu.reset();
+    m_gpuDevice.Reset();
+    m_latestFrame = {};
+    m_latestNv12.clear();
+    m_hasFrame = false;
     if (m_encoder) {
         // workerLoop owns encoder finalisation and closes it before join returns.
         m_encoder.reset();
     }
 
     m_audioBuffer.reset();
+    m_buffer.reset();
 
     if (m_running.exchange(false, std::memory_order_relaxed)) {
         DR_LOG_INFO("Replay engine stopped");
@@ -236,11 +239,12 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
     c.size=m_config.size; c.fps=m_config.fps; c.bitrateKbps=m_config.bitrateKbps;
     c.maxBitrateKbps=m_config.maxBitrateKbps; c.quality=m_config.quality;
     c.rateControl=m_config.rateControl; c.gopSeconds=m_config.gopSeconds;
-    c.preferredEncoder=m_config.preferredEncoder; c.d3dDevice=device;
+    c.preferredEncoder=m_config.encoderForCapture(); c.d3dDevice=device;
     c.onPacket = [this](const AVPacket& packet) {
         if (!m_buffer) return;
         m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
-        m_buffer->trim(m_config.bufferSeconds, m_config.memoryLimitBytes);
+        m_buffer->trimWithAudio(m_config.bufferSeconds, m_config.memoryLimitBytes,
+                                m_audioBuffer.get(), m_systemOnlyBuffer.get());
     };
     return VideoEncoder::create(c, error);
 }
@@ -251,7 +255,25 @@ bool ReplayEngine::gpuCandidate() const
     return m_running.load(std::memory_order_relaxed) && (m_gpuActive || (!m_gpuAttempted && m_encoderName == QStringLiteral("h264_nvenc")));
 }
 
-bool ReplayEngine::submitGpuFrame(ID3D11Device* device, ID3D11Texture2D* texture, QString* error)
+bool ReplayEngine::acceptsNv12() const
+{
+    std::lock_guard lock(m_mutex);
+    return !m_gpuActive && m_encoder && m_encoder->pixelFormatName() == QStringLiteral("nv12");
+}
+
+void ReplayEngine::submitNv12(QByteArray pixels)
+{
+    if (!isRunning() || pixels.isEmpty()) return;
+    std::lock_guard lock(m_mutex);
+    m_gpuAttempted = true;
+    m_latestFrame = {};
+    m_latestGpu.reset();
+    m_latestNv12 = std::move(pixels);
+    m_hasFrame = true;
+    m_cv.notify_one();
+}
+
+bool ReplayEngine::submitGpuFrame(ID3D11Device* device, std::shared_ptr<ID3D11Texture2D> texture, QString* error)
 {
     std::lock_guard lock(m_mutex);
     if (!m_running.load(std::memory_order_relaxed) || !device || !texture) return false;
@@ -266,7 +288,8 @@ bool ReplayEngine::submitGpuFrame(ID3D11Device* device, ID3D11Texture2D* texture
         DR_LOG_INFO("Replay GPU path enabled: D3D11 -> NVENC");
     }
     if (!m_gpuActive || m_gpuDevice.Get() != device) return false;
-    m_latestGpu = texture;
+    m_latestGpu = std::move(texture);
+    m_latestNv12.clear();
     m_latestFrame = QImage();
     m_hasFrame = true;
     m_cv.notify_one();
@@ -281,7 +304,8 @@ void ReplayEngine::submitFrame(const QImage& frame)
 
     std::lock_guard lock(m_mutex);
     m_gpuAttempted = true;
-    m_latestGpu.Reset();
+    m_latestGpu.reset();
+    m_latestNv12.clear();
     m_latestFrame = frame;
     m_hasFrame = true;
     m_cv.notify_one();
@@ -291,24 +315,39 @@ void ReplayEngine::audioLoop()
 {
     int64_t nextPts = 0;
     const int block = std::max(1, m_config.audioSampleRate / 100);
-    VoiceProcessor voice(m_config.audioSampleRate, m_config.audioChannels, block, m_config.noiseSuppression, m_config.echoCancellation);
-    if (!voice.ready(m_config.noiseSuppression, m_config.echoCancellation)) {
+    const bool denoise = m_microphoneCapture && m_config.noiseSuppression;
+    const bool echo = m_microphoneCapture && m_audioCapture && m_config.echoCancellation;
+    VoiceProcessor voice(m_config.audioSampleRate, m_config.audioChannels, block, denoise, echo);
+    if (!voice.ready(denoise, echo)) {
         DR_LOG_WARN("Voice processing initialization failed" );
     }
+    AudioMixer::Tracks tracks;
     while (!m_audioStop.load(std::memory_order_relaxed)) {
         const int64_t origin = m_videoOriginNs.load(std::memory_order_relaxed);
         if (origin >= 0) {
             // Allow independently scheduled WASAPI endpoints 100 ms to arrive.
             const int64_t horizon = static_cast<int64_t>(
                 static_cast<double>(m_clock.nsecsElapsed() - origin - 100000000) * m_config.audioSampleRate / 1e9);
+            // The mixer retains at most two seconds per source. After sleep or
+            // a long scheduling stall, catch up only the newest 200 ms.
+            if (horizon - nextPts > 2LL * m_config.audioSampleRate) {
+                nextPts = (horizon / block - 20) * block;
+                QString error;
+                if (!m_audioEncoder->resumeAt(nextPts, &error)
+                    || (m_systemOnlyEncoder && !m_systemOnlyEncoder->resumeAt(nextPts, &error))) {
+                    DR_LOG_WARN("Cannot resume audio: {}", error.toStdString());
+                    m_audioActive.store(false, std::memory_order_relaxed);
+                    return;
+                }
+            }
             while (nextPts + block <= horizon && !m_audioStop.load(std::memory_order_relaxed)) {
-                auto tracks = m_audioMixer->readSeparate(nextPts, block);
+                m_audioMixer->readSeparate(nextPts, block, tracks);
                 voice.process(tracks[0], tracks[1]);
                 QString error;
                 // Keep a system-only version for selective exports before mixing.
-                if (m_micEncoder && !m_micEncoder->encode(tracks[0].data(), block, m_config.audioChannels,
+                if (m_systemOnlyEncoder && !m_systemOnlyEncoder->encode(tracks[0].data(), block, m_config.audioChannels,
                                                         m_config.audioSampleRate, nextPts, &error)) {
-                    DR_LOG_WARN("Microphone encoding failed: {}", error.toStdString());
+                    DR_LOG_WARN("System-only encoding failed: {}", error.toStdString());
                     m_audioActive.store(false, std::memory_order_relaxed);
                     return;
                 }
@@ -323,7 +362,7 @@ void ReplayEngine::audioLoop()
                 nextPts += block;
             }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 
@@ -340,30 +379,46 @@ QString ReplayEngine::microphoneDeviceName() const
 
 void ReplayEngine::workerLoop()
 {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     QImage current;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> currentGpu;
+    std::shared_ptr<ID3D11Texture2D> currentGpu;
+    QByteArray nv12;
     int64_t frameIndex = 0;
     QString error;
     while (true) {
         bool switchToCpu = false;
+        bool fresh = false;
         {
             std::unique_lock lock(m_mutex);
             if (m_stopRequested) break;
-            if (current.isNull() && !currentGpu) {
+            if (frameIndex == 0) {
                 m_cv.wait_for(lock, std::chrono::milliseconds(100), [this] { return m_stopRequested || m_hasFrame; });
                 if (m_stopRequested) break;
                 if (!m_hasFrame) continue;
             } else {
-                const qint64 deadlineMs = m_videoOriginNs.load(std::memory_order_relaxed) / 1000000 + frameIndex * 1000 / m_config.fps;
-                const qint64 nowMs = m_clock.elapsed();
-                if (deadlineMs > nowMs) m_cv.wait_for(lock, std::chrono::milliseconds(deadlineMs - nowMs), [this] { return m_stopRequested; });
+                // Wake on a fresh frame, allowing half a frame for capture jitter.
+                // A fixed timeout alone can repeatedly miss a frame by a few
+                // microseconds and then overwrite it before the next deadline.
+                const auto center = m_videoOriginNs.load(std::memory_order_relaxed)
+                    + frameIndex * 1000000000LL / m_config.fps;
+                const auto half = 500000000LL / m_config.fps;
+                const auto remaining = center + half - m_clock.nsecsElapsed();
+                if (!m_hasFrame && remaining > 0) {
+                    m_cv.wait_for(lock, std::chrono::nanoseconds(remaining),
+                                  [this] { return m_stopRequested || m_hasFrame; });
+                }
+                const auto early = center - half - m_clock.nsecsElapsed();
+                if (!m_stopRequested && early > 0)
+                    m_cv.wait_for(lock, std::chrono::nanoseconds(early), [this] { return m_stopRequested; });
                 if (m_stopRequested) break;
             }
             if (m_hasFrame) {
+                fresh = true;
+                nv12 = std::move(m_latestNv12);
                 current = std::move(m_latestFrame);
                 currentGpu = std::move(m_latestGpu);
                 m_hasFrame = false;
-                switchToCpu = m_gpuActive && !currentGpu && !current.isNull();
+                switchToCpu = m_gpuActive && !currentGpu && (!current.isNull() || !nv12.isEmpty());
             }
         }
         if (switchToCpu) {
@@ -380,12 +435,24 @@ void ReplayEngine::workerLoop()
             DR_LOG_WARN("GPU path unavailable; replay buffer restarted using CPU frames");
         }
         if (frameIndex == 0) m_videoOriginNs.store(m_clock.nsecsElapsed(), std::memory_order_relaxed);
-        const bool ok = currentGpu ? m_encoder->encodeTexture(currentGpu.Get(), frameIndex, &error)
-                                   : m_encoder->encodeFrame(current.constBits(), current.bytesPerLine(), frameIndex, &error);
+        // Skip missed deadlines after a stall. Bursts of duplicate encodes
+        // compete with the game and would fall further behind in overload.
+        const auto elapsed = m_clock.nsecsElapsed() - m_videoOriginNs.load(std::memory_order_relaxed);
+        const int64_t due = elapsed / 1000000000 * m_config.fps
+            + (elapsed % 1000000000) * m_config.fps / 1000000000;
+        if (due > frameIndex + 1) frameIndex = due;
+        bool ok;
+        if (currentGpu) ok = m_encoder->encodeTexture(currentGpu, frameIndex, &error);
+        else if (!fresh) ok = m_encoder->repeatFrame(frameIndex, &error);
+        else if (!nv12.isEmpty()) ok = m_encoder->encodeNv12(nv12, frameIndex, &error);
+        else ok = m_encoder->encodeFrame(current.constBits(), current.bytesPerLine(), frameIndex, &error);
+        current = {};
+        nv12.clear();
         if (!ok) {
             { std::lock_guard lock(m_mutex); m_lastError = error; }
             DR_LOG_ERROR("Replay encoding failed: {}", error.toStdString()); break;
         }
+        if (fresh) m_freshFrames.fetch_add(1, std::memory_order_relaxed);
         ++frameIndex;
     }
     if (m_encoder) {
@@ -426,9 +493,9 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
                                            VideoStreamInfo* streamInfo,
                                            std::vector<ReplayPacketPtr>* audioPackets,
                                            AudioStreamInfo* audioInfo, int64_t* audioStartPts,
-                                           QString* error, std::vector<ReplayPacketPtr>* micPackets) const
+                                           QString* error, std::vector<ReplayPacketPtr>* systemOnlyPackets) const
 {
-    if (micPackets) micPackets->clear();
+    if (systemOnlyPackets) systemOnlyPackets->clear();
     if (error != nullptr) {
         error->clear();
     }
@@ -466,14 +533,14 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
         // include encoder latency and must not shift the audio cut.
         const int64_t audioCutoff = snapshot.front()->packet->pts * m_config.audioSampleRate / m_config.fps;
         *audioPackets = m_audioBuffer->snapshotFromPts(audioCutoff);
-        if (micPackets && m_micBuffer) *micPackets = m_micBuffer->snapshotFromPts(audioCutoff);
+        if (systemOnlyPackets && m_systemOnlyBuffer) *systemOnlyPackets = m_systemOnlyBuffer->snapshotFromPts(audioCutoff);
         const auto* last = snapshot.back()->packet;
         const int64_t audioEnd = (last->pts + std::max<int64_t>(1, last->duration))
             * m_config.audioSampleRate / m_config.fps;
         std::erase_if(*audioPackets, [audioEnd](const ReplayPacketPtr& stored) {
             return stored->packet->pts + std::max<int64_t>(1, stored->packet->duration) > audioEnd;
         });
-        if (micPackets) std::erase_if(*micPackets, [audioEnd](const ReplayPacketPtr& stored) {
+        if (systemOnlyPackets) std::erase_if(*systemOnlyPackets, [audioEnd](const ReplayPacketPtr& stored) {
             return stored->packet->pts + std::max<int64_t>(1, stored->packet->duration) > audioEnd;
         });
         const ReplayBufferStats audioStats = m_audioBuffer->stats();
@@ -513,7 +580,10 @@ ReplayBufferStats ReplayEngine::stats() const
     if (m_buffer == nullptr) {
         return {};
     }
-    return m_buffer->stats();
+    auto result = m_buffer->stats();
+    if (m_audioBuffer) result.memoryBytes += m_audioBuffer->stats().memoryBytes;
+    if (m_systemOnlyBuffer) result.memoryBytes += m_systemOnlyBuffer->stats().memoryBytes;
+    return result;
 }
 
 QString ReplayEngine::encoderName() const

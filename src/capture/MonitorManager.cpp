@@ -105,6 +105,7 @@ QList<MonitorInfo> MonitorManager::enumerate()
             info.resolution = info.desktopRect.size();
             info.primary = outputDesc.Monitor == primaryHandle;
             info.adapterLuid = adapterDesc.AdapterLuid;
+            info.adapterVendorId = adapterDesc.VendorId;
             info.outputIndex = outputIndex;
 
             DEVMODEW mode{};

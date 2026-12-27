@@ -15,6 +15,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 namespace dr {
 namespace {
@@ -74,6 +75,12 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
     if (outputPath.isEmpty()) {
         return fail(QStringLiteral("The output path is empty"));
     }
+    // Each cursor used during interleaving must point to a complete packet.
+    const auto invalid = [](const ReplayPacketPtr& p) { return !p || !p->packet; };
+    if (std::ranges::any_of(videoPackets, invalid) || std::ranges::any_of(audioPackets, invalid)
+        || std::ranges::any_of(micPackets, invalid)) {
+        return fail(QStringLiteral("The replay contains an invalid packet"));
+    }
     if (!videoPackets.front()->keyframe) {
         return fail(QStringLiteral("The replay snapshot does not start with a keyframe"));
     }
@@ -84,6 +91,13 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
     const bool hasAudio = !audioPackets.empty() && audioInfo.codecId > 0
         && audioInfo.sampleRate > 0 && audioInfo.channels > 0 && audioInfo.timeBaseNum > 0
         && audioInfo.timeBaseDen > 0;
+
+    // The muxer consumes the data reference, not the AVPacket allocation.
+    // Reuse a single struct across all tracks, including on early exits.
+    const auto freePacket = [](AVPacket* p) { av_packet_free(&p); };
+    std::unique_ptr<AVPacket, decltype(freePacket)> scratch(av_packet_alloc(), freePacket);
+    if (!scratch) return fail(QStringLiteral("Cannot allocate the export packet"));
+    AVPacket* packet = scratch.get();
 
     AVFormatContext* format = nullptr;
     QByteArray path = outputPath.toUtf8();
@@ -210,19 +224,7 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
         }
         const ReplayPacketPtr& stored = isVideo ? videoPackets[videoIndex]
             : isMic ? micPackets[micIndex] : audioPackets[audioIndex];
-        if (stored == nullptr || stored->packet == nullptr) {
-            if (isVideo) {
-                ++videoIndex;
-            } else if (isMic) {
-                ++micIndex;
-            } else {
-                ++audioIndex;
-            }
-            continue;
-        }
-
-        AVPacket* packet = av_packet_clone(stored->packet);
-        if (packet == nullptr) {
+        if (av_packet_ref(packet, stored->packet) < 0) {
             av_write_trailer(format);
             avio_closep(&format->pb);
             avformat_free_context(format);
@@ -244,7 +246,7 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
                                          audioEncoderTimeBase, videoDuration, videoEncoderTimeBase) > 0) {
                 // The first audio packet may start before the video keyframe;
                 // dropping it keeps the audio from leading the picture.
-                av_packet_free(&packet);
+                av_packet_unref(packet);
                 if (isMic) ++micIndex; else ++audioIndex;
                 continue;
             }
@@ -276,8 +278,11 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
         avformat_free_context(format);
         return fail(QStringLiteral("Cannot finalise the output file: %1").arg(avError(result)));
     }
-    avio_closep(&format->pb);
+    result = avio_closep(&format->pb);
     avformat_free_context(format);
+    if (result < 0) {
+        return fail(QStringLiteral("Cannot close the output file: %1").arg(avError(result)));
+    }
 
     DR_LOG_INFO("Snapshot exported: {} video + {} audio packet(s) to {}", writtenVideo,
                 writtenAudio, outputPath.toStdString());

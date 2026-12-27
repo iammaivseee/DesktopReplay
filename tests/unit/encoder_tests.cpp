@@ -1,6 +1,23 @@
 #include <gtest/gtest.h>
 
 #include "encode/VideoEncoder.hpp"
+#include "replay/ReplayEngine.hpp"
+
+TEST(ReplayEncoderChoice, AutoPrefersIntelForIntelDisplayAndPreservesExplicitSelection)
+{
+    dr::ReplayEngineConfig config;
+    EXPECT_TRUE(config.encoderForCapture().isEmpty());
+    config.captureVendorId = 0x10de;
+    EXPECT_EQ(config.encoderForCapture(), QStringLiteral("h264_nvenc"));
+    config.captureVendorId = 0x1002;
+    EXPECT_EQ(config.encoderForCapture(), QStringLiteral("h264_amf"));
+    config.captureVendorId = 0x8086;
+    EXPECT_EQ(config.encoderForCapture(), QStringLiteral("h264_qsv"));
+    for (const char* requested : {"h264_nvenc", "h264_amf", "h264_qsv", "libx264"}) {
+        config.preferredEncoder = QString::fromLatin1(requested);
+        EXPECT_EQ(config.encoderForCapture(), config.preferredEncoder);
+    }
+}
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -40,6 +57,30 @@ TEST(VideoEncoder, RateControlModesAtBothFrameRates)
             EXPECT_GT(QFileInfo(config.outputPath).size(), 0);
         }
     }
+}
+
+TEST(VideoEncoder, ReusesNv12AndPreservesGapsInTheMediaClock)
+{
+    VideoEncoderConfig config;
+    config.size = QSize(320, 180);
+    config.preferredEncoder = QStringLiteral("libx264");
+    std::vector<int64_t> timestamps;
+    config.onPacket = [&](const AVPacket& packet) { timestamps.push_back(packet.pts); };
+    QString error;
+    auto encoder = VideoEncoder::create(config, &error);
+    ASSERT_NE(encoder, nullptr) << error.toStdString();
+    ASSERT_EQ(encoder->pixelFormatName(), QStringLiteral("nv12"));
+    QByteArray pixels(320 * 180 * 3 / 2, char(128));
+    EXPECT_FALSE(encoder->encodeNv12(pixels.first(320), 0, &error));
+    ASSERT_TRUE(encoder->encodeNv12(pixels, 0, &error));
+    ASSERT_TRUE(encoder->repeatFrame(1, &error));
+    ASSERT_TRUE(encoder->repeatFrame(12, &error));
+    pixels.fill(char(80));
+    ASSERT_TRUE(encoder->encodeNv12(pixels, 13, &error));
+    std::vector<uint8_t> bgra(320 * 180 * 4, 200);
+    ASSERT_TRUE(encoder->encodeFrame(bgra.data(), 320 * 4, 14, &error));
+    ASSERT_TRUE(encoder->finish(&error)) << error.toStdString();
+    EXPECT_EQ(timestamps, (std::vector<int64_t>{0, 1, 12, 13, 14}));
 }
 
 TEST(VideoEncoder, RejectsInvalidConfiguration)

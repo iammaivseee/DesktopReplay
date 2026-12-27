@@ -1,4 +1,5 @@
 #include "capture/CaptureManager.hpp"
+#include "capture/FramePacer.hpp"
 
 #include "diagnostics/Logger.hpp"
 
@@ -66,7 +67,7 @@ void CaptureManager::setFrameCallback(FrameCallback callback)
     m_callback = std::move(callback);
 }
 
-bool CaptureManager::start(const QString& monitorId, QString* error)
+bool CaptureManager::start(const QString& monitorId, QString* error, PrepareConsumer prepare)
 {
     if (error != nullptr) {
         error->clear();
@@ -103,8 +104,15 @@ bool CaptureManager::start(const QString& monitorId, QString* error)
     }
     emit stateChanged();
 
+    QString reason;
+    auto capture = DxgiCapture::create(monitor, &reason);
+    if (!capture || (prepare && !prepare(monitor, &reason))) {
+        setState(CaptureState::Error, reason);
+        if (error) *error = reason;
+        return false;
+    }
     m_stopRequested.store(false, std::memory_order_relaxed);
-    m_thread = std::thread(&CaptureManager::run, this, monitorId);
+    m_thread = std::thread(&CaptureManager::run, this, monitorId, std::move(capture));
     return true;
 }
 
@@ -177,28 +185,12 @@ void CaptureManager::publishStats(const CaptureStats& stats)
     emit statsChanged();
 }
 
-void CaptureManager::run(QString monitorId)
+void CaptureManager::run(QString monitorId, std::unique_ptr<DxgiCapture> capture)
 {
-    setState(CaptureState::Starting, {});
-
-    QList<MonitorInfo> monitors = MonitorManager::enumerate();
-    MonitorInfo monitor;
-    if (!MonitorManager::resolve(monitorId, monitors, &monitor)) {
-        setState(CaptureState::Error, QStringLiteral("No monitor is available for capture"));
-        return;
-    }
-
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    MonitorInfo monitor = capture->monitor();
+    QList<MonitorInfo> monitors;
     QString error;
-    auto capture = DxgiCapture::create(monitor, &error);
-    if (!capture) {
-        setState(CaptureState::Error, error);
-        return;
-    }
-
-    {
-        std::lock_guard lock(m_mutex);
-        m_monitorDescription = describeMonitor(monitor);
-    }
     DR_LOG_INFO("Capture started on {} ({}x{})", monitor.deviceName.toStdString(),
                 monitor.resolution.width(), monitor.resolution.height());
     setState(CaptureState::Running, {});
@@ -210,18 +202,22 @@ void CaptureManager::run(QString monitorId)
     statsTimer.start();
     quint64 framesSincePublish = 0;
 
+    FramePacer pacer;
     auto nextAcquire = std::chrono::steady_clock::now();
     while (!m_stopRequested.load(std::memory_order_relaxed)) {
         const int fps = m_frameRateLimit.load(std::memory_order_relaxed);
         if (fps > 0) {
             const auto now = std::chrono::steady_clock::now();
-            if (nextAcquire > now) std::this_thread::sleep_until(nextAcquire);
+            if (nextAcquire > now) pacer.waitUntil(nextAcquire);
             if (m_stopRequested.load(std::memory_order_relaxed)) break;
-            nextAcquire = std::chrono::steady_clock::now() + std::chrono::nanoseconds(1000000000LL / fps);
+            const auto period = std::chrono::nanoseconds(1000000000LL / fps);
+            const auto wake = std::chrono::steady_clock::now();
+            nextAcquire = (wake - nextAcquire >= period ? wake : nextAcquire) + period;
         }
+        if (m_beforeAcquire) m_beforeAcquire();
         CaptureFrame frame;
         QString acquireError;
-        const CaptureStatus status = capture->acquire(100, frame, &acquireError);
+        const CaptureStatus status = capture->acquire(100, frame, &acquireError, false);
 
         if (status == CaptureStatus::Timeout) {
             ++stats.timeouts;
@@ -241,7 +237,8 @@ void CaptureManager::run(QString monitorId)
             if (callback) {
                 callback(frame);
             }
-            capture->releaseFrame();
+            // acquire() releases the previous frame just before requesting the next.
+            // Avoid making DXGI copy every desktop update during the pacing wait.
         } else if (status == CaptureStatus::AccessLost || status == CaptureStatus::DeviceLost) {
             setState(CaptureState::Recovering, captureStatusName(status));
 
@@ -325,7 +322,7 @@ void CaptureManager::run(QString monitorId)
     }
 
     publishStats(stats);
-    setState(CaptureState::Stopped, {});
+    if (state() != CaptureState::Error) setState(CaptureState::Stopped, {});
     DR_LOG_INFO("Capture stopped on {}", monitor.deviceName.toStdString());
 }
 

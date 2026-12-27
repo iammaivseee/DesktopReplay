@@ -24,13 +24,16 @@
 ctest --test-dir out/build/release --output-on-failure
 ```
 
-Подробности: [инструкция по сборке](docs/BUILD.md). Готовый установщик создаётся отдельно с помощью [Inno Setup](installer/DesktopReplay.iss).
+Подробности приведены в [инструкции по сборке](docs/BUILD.md). После сборки Release запустите
+`./scripts/package.ps1`. Скрипт подготовит отдельную папку с файлами этой сборки и создаст
+установщик в `out/installer` с помощью [Inno Setup](installer/DesktopReplay.iss).
 
 ## Документация
 
 - [Руководство пользователя](docs/USER_GUIDE.md)
 - [Техническое задание](SPECIFICATION.md)
 - [Архитектура](ARCHITECTURE.md)
+- [Производительность и проверка нагрузки на игровых ПК](docs/PERFORMANCE.md)
 - [Сторонние компоненты](THIRD_PARTY_NOTICES.md)
 
 ## Лицензия

@@ -17,6 +17,7 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
+#include <new>
 
 namespace dr {
 namespace {
@@ -168,8 +169,8 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
             if (hr >= 0 && !frames) hr = AVERROR(ENOMEM);
             if (frames) {
                 auto* f = reinterpret_cast<AVHWFramesContext*>(frames->data);
-                f->format = AV_PIX_FMT_D3D11; f->sw_format = AV_PIX_FMT_BGRA;
-                f->width = config.size.width(); f->height = config.size.height(); f->initial_pool_size = 8;
+                f->format = AV_PIX_FMT_D3D11; f->sw_format = AV_PIX_FMT_NV12;
+                f->width = config.size.width(); f->height = config.size.height(); f->initial_pool_size = 0; // The compositor supplies the textures.
                 hr = av_hwframe_ctx_init(frames);
             }
             av_buffer_unref(&device);
@@ -188,9 +189,16 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
         context->pix_fmt = pixelFormat;
 
         if (name == QStringLiteral("h264_nvenc")) {
-            // Prefer a faster NVENC preset to reduce encoder work at the same FPS.
-            av_opt_set(context->priv_data, "preset", "p1", 0);
+            // P1 overshoots CBR on rapid motion, shortening the replay under memory pressure.
+            av_opt_set(context->priv_data, "preset", "p3", 0);
             av_opt_set(context->priv_data, "tune", "hq", 0);
+            if (config.d3dDevice) {
+                av_opt_set_int(context->priv_data, "surfaces", 4, 0);
+                av_opt_set_int(context->priv_data, "delay", 2, 0);
+            }
+        } else if (name == QStringLiteral("h264_qsv")) {
+            av_opt_set(context->priv_data, "preset", "veryfast", 0);
+            av_opt_set_int(context->priv_data, "async_depth", 2, 0);
         } else if (name == QStringLiteral("libx264")) {
             av_opt_set(context->priv_data, "preset", "veryfast", 0);
         }
@@ -418,8 +426,38 @@ bool VideoEncoder::encodeFrame(const uint8_t* bgra, int stride, int64_t pts, QSt
     const int sourceStride[4] = {stride, 0, 0, 0};
     sws_scale(m_sws, source, sourceStride, 0, m_size.height(), m_frame->data, m_frame->linesize);
 
-    m_frame->pts = pts;
+    return repeatFrame(pts, error);
+}
 
+bool VideoEncoder::encodeNv12(const QByteArray& pixels, int64_t pts, QString* error)
+{
+    const int width = m_size.width(), height = m_size.height();
+    if (!m_frame || m_frame->format != AV_PIX_FMT_NV12
+        || pixels.size() != qsizetype(width) * height * 3 / 2) {
+        if (error) *error = QStringLiteral("Invalid NV12 frame");
+        return false;
+    }
+    const int result = av_frame_make_writable(m_frame);
+    if (result < 0) {
+        if (error) *error = avError(result);
+        return false;
+    }
+    const auto* src = reinterpret_cast<const uint8_t*>(pixels.constData());
+    av_image_copy_plane(m_frame->data[0], m_frame->linesize[0], src, width, width, height);
+    av_image_copy_plane(m_frame->data[1], m_frame->linesize[1], src + width * height, width, width, height / 2);
+    return repeatFrame(pts, error);
+}
+
+bool VideoEncoder::repeatFrame(int64_t pts, QString* error)
+{
+    if (!m_frame || !m_codec) {
+        if (error) *error = QStringLiteral("No host frame to encode");
+        return false;
+    }
+    // The encoder retains buffer references, not this frame's PTS. Reuse
+    // immutable YUV planes until a new image needs a writable frame.
+    m_frame->pts = pts;
+    int result;
     while ((result = avcodec_send_frame(m_codec, m_frame)) == AVERROR(EAGAIN)) {
         if (!writeAvailablePackets(error)) {
             return false;
@@ -436,7 +474,7 @@ bool VideoEncoder::encodeFrame(const uint8_t* bgra, int stride, int64_t pts, QSt
     return writeAvailablePackets(error);
 }
 
-bool VideoEncoder::encodeTexture(ID3D11Texture2D* texture, int64_t pts, QString* error)
+bool VideoEncoder::encodeTexture(const std::shared_ptr<ID3D11Texture2D>& texture, int64_t pts, QString* error)
 {
     if (!texture || !m_codec || !m_codec->hw_frames_ctx) {
         if (error) *error = QStringLiteral("D3D11 encoder is not initialised");
@@ -444,14 +482,24 @@ bool VideoEncoder::encodeTexture(ID3D11Texture2D* texture, int64_t pts, QString*
     }
     AVFrame* frame = av_frame_alloc();
     if (!frame) { if (error) *error = QStringLiteral("Cannot allocate GPU frame"); return false; }
-    int result = av_hwframe_get_buffer(m_codec->hw_frames_ctx, frame, 0);
-    if (result >= 0) {
-        ID3D11Device* device = nullptr; texture->GetDevice(&device);
-        ID3D11DeviceContext* context = nullptr; device->GetImmediateContext(&context);
-        auto* dest = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
-        const UINT slice = static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1]));
-        context->CopySubresourceRegion(dest, D3D11CalcSubresource(0, slice, 1), 0, 0, 0, texture, 0, nullptr);
-        context->Release(); device->Release();
+    // Tie the composited surface to FFmpeg's last reference. NVENC may hold
+    // several frames asynchronously, so the capture thread cannot overwrite
+    // the texture until the AVBuffer release callback drops this lease.
+    using Lease = std::shared_ptr<ID3D11Texture2D>;
+    auto* lease = new (std::nothrow) Lease(texture);
+    if (lease) {
+        frame->buf[0] = av_buffer_create(reinterpret_cast<uint8_t*>(texture.get()), 1,
+            [](void* opaque, uint8_t*) { delete static_cast<Lease*>(opaque); },
+            lease, AV_BUFFER_FLAG_READONLY);
+        if (!frame->buf[0]) delete lease;
+    }
+    frame->hw_frames_ctx = av_buffer_ref(m_codec->hw_frames_ctx);
+    int result = AVERROR(ENOMEM);
+    if (frame->buf[0] && frame->hw_frames_ctx) {
+        frame->format = AV_PIX_FMT_D3D11;
+        frame->width = m_size.width();
+        frame->height = m_size.height();
+        frame->data[0] = frame->buf[0]->data; // Non-array texture, slice 0.
         frame->pts = pts;
         while ((result = avcodec_send_frame(m_codec, frame)) == AVERROR(EAGAIN)) {
             if (!writeAvailablePackets(error)) { av_frame_free(&frame); return false; }

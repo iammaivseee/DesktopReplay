@@ -62,7 +62,9 @@ public:
     static std::unique_ptr<VideoEncoder> create(const VideoEncoderConfig& config, QString* error);
 
     bool encodeFrame(const uint8_t* bgra, int stride, int64_t pts, QString* error);
-    bool encodeTexture(ID3D11Texture2D* texture, int64_t pts, QString* error);
+    bool encodeNv12(const QByteArray& pixels, int64_t pts, QString* error);
+    bool repeatFrame(int64_t pts, QString* error);
+    bool encodeTexture(const std::shared_ptr<ID3D11Texture2D>& texture, int64_t pts, QString* error);
     bool finish(QString* error);
 
     bool streaming() const { return static_cast<bool>(m_onPacket); }

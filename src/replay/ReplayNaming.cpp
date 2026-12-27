@@ -38,7 +38,7 @@ QString uniqueReplayPath(const QString& directory, const QString& baseName, cons
     const QDir dir(directory);
     QString path = dir.filePath(QStringLiteral("%1.%2").arg(baseName, extension));
     int suffix = 2;
-    while (QFileInfo::exists(path)) {
+    while (QFileInfo::exists(path) || QFileInfo::exists(path + QStringLiteral(".part"))) {
         path = dir.filePath(QStringLiteral("%1_%2.%3").arg(baseName).arg(suffix++).arg(extension));
     }
     return path;

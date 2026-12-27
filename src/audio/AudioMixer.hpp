@@ -19,7 +19,9 @@ public:
     bool push(int source, const float* samples, int frames, int channels, int sampleRate,
               int64_t startPts, float gain);
     std::vector<float> read(int64_t startPts, int frames);
-    std::array<std::vector<float>, 2> readSeparate(int64_t startPts, int frames);
+    using Tracks = std::array<std::vector<float>, 2>;
+    Tracks readSeparate(int64_t startPts, int frames);
+    void readSeparate(int64_t startPts, int frames, Tracks& output);
 
 private:
     struct Block { int64_t pts; std::vector<float> samples; };

@@ -50,6 +50,9 @@ public:
     bool encode(const float* interleaved, int frames, int inputChannels, int inputSampleRate,
                 int64_t startPts, QString* error);
 
+    // Discard a partial block after a long interruption. Keep output timestamps
+    // aligned with video without encoding the missing time as silence.
+    bool resumeAt(int64_t pts, QString* error);
     bool finish(QString* error);
     AudioStreamInfo streamInfo() const;
     QString encoderName() const { return m_encoderName; }
@@ -59,6 +62,7 @@ private:
     AudioEncoder() = default;
 
     bool openEncoder(const AudioEncoderConfig& config, QString* error);
+    bool sendFrame(AVFrame* frame, QString* error);
     bool drainPackets(QString* error);
     bool writeConverted(const uint8_t* const* planes, int samples, QString* error);
     void close();

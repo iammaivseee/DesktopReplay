@@ -1,0 +1,165 @@
+#include "replay/ReplayFramePipeline.hpp"
+#include "replay/ReplayEngine.hpp"
+#include "diagnostics/Logger.hpp"
+#include "graphics/CursorRenderer.hpp"
+#include <d3d11_4.h>
+
+namespace dr {
+
+bool ReplayFramePipeline::openNvencDevice(QSize size)
+{
+    // Only the explicit cross-adapter NVENC path needs a second D3D device.
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+    for (UINT i = 0; ; ++i) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(i, &adapter))) return false;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (FAILED(adapter->GetDesc1(&desc)) || desc.VendorId != 0x10de) continue;
+        if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
+            nullptr, 0, D3D11_SDK_VERSION, &m_uploadDevice, nullptr, &m_uploadContext))) continue;
+        Microsoft::WRL::ComPtr<ID3D11Multithread> mt;
+        if (SUCCEEDED(m_uploadContext.As(&mt))) mt->SetMultithreadProtected(TRUE);
+        DR_LOG_INFO("D3D11 NV12 upload enabled for NVENC ({}x{})", size.width(), size.height());
+        return true;
+    }
+}
+
+bool ReplayFramePipeline::uploadNv12(ReplayEngine& engine, const QByteArray& pixels)
+{
+    const QSize size = engine.frameSize();
+    for (auto& slot : m_uploads) {
+        if (slot && slot.use_count() > 1) continue;
+        if (!slot) {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = size.width();
+            desc.Height = size.height();
+            desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+            desc.Format = DXGI_FORMAT_NV12;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            ID3D11Texture2D* texture = nullptr;
+            if (FAILED(m_uploadDevice->CreateTexture2D(&desc, nullptr, &texture))) return false;
+            slot.reset(texture, [](ID3D11Texture2D* t) { t->Release(); });
+        }
+        m_uploadContext->UpdateSubresource(slot.get(), 0, nullptr, pixels.constData(), size.width(), 0);
+        QString error;
+        if (engine.submitGpuFrame(m_uploadDevice.Get(), slot, &error)) return true;
+        DR_LOG_WARN("D3D11 upload unavailable: {}", error.toStdString());
+        return false;
+    }
+    ++m_busy;
+    return true;
+}
+
+void ReplayFramePipeline::beforeAcquire(ReplayEngine& engine)
+{
+    if (!m_nv12Reader.pending() || !engine.isRunning()) return;
+    QString error;
+    auto pixels = m_nv12Reader.takeReady(&error);
+    if (!error.isEmpty()) {
+        DR_LOG_WARN("NV12 readback disabled: {}", error.toStdString());
+        m_tryNv12 = false;
+        m_uploads = {};
+        m_uploadContext.Reset();
+        m_uploadDevice.Reset();
+    }
+    if (!pixels.isEmpty()) {
+        ++m_converted;
+        if (m_uploadDevice) {
+            if (uploadNv12(engine, pixels)) return;
+            m_uploads = {};
+            m_uploadContext.Reset();
+            m_uploadDevice.Reset();
+        }
+        engine.submitNv12(std::move(pixels));
+    }
+}
+
+void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame, bool captureCursor)
+{
+    if (!frame.hasNewImage || !engine.isRunning() || !frame.texture || !frame.device
+        || !frame.deviceContext) {
+        return;
+    }
+
+    QString error;
+    if (m_captureDevice.Get() != frame.device.Get()) {
+        m_captureDevice = frame.device;
+        m_nv12Reader = {};
+        m_gpuComposer = {};
+        m_frameReader.release();
+        Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC desc{};
+        const bool known = SUCCEEDED(frame.device.As(&dxgi))
+            && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
+        m_directNvenc = !m_uploadDevice && (!known || desc.VendorId == 0x10de) && engine.gpuCandidate();
+        m_tryNv12 = m_uploadDevice || engine.acceptsNv12();
+        if (m_directNvenc) {
+            Microsoft::WRL::ComPtr<ID3D11Multithread> mt;
+            if (SUCCEEDED(frame.deviceContext.As(&mt))) mt->SetMultithreadProtected(TRUE);
+        } else if (!m_uploadDevice && m_tryNv12 && engine.gpuCandidate()) {
+            openNvencDevice(engine.frameSize());
+        }
+        m_waitingForHostEncoder = !m_directNvenc && engine.gpuCandidate() && !m_tryNv12;
+        DR_LOG_INFO("Capture adapter vendor {:#x}, frame path: {}", desc.VendorId,
+                    m_directNvenc ? "direct D3D11" : m_tryNv12 ? "D3D11 NV12 readback" : "BGRA readback");
+    }
+    // After a display/device change the first BGRA frame asks the worker
+    // to reopen NVENC in host mode. Resume GPU conversion once it is ready.
+    if (m_waitingForHostEncoder && !engine.gpuCandidate()) {
+        m_waitingForHostEncoder = false;
+        m_tryNv12 = engine.acceptsNv12();
+    }
+    const QSize targetSize = engine.frameSize();
+    if (m_nv12Reader.full()) { ++m_busy; return; }
+    if (m_directNvenc) {
+        bool busy = false;
+        // The video processor can scale the original DXGI texture directly.
+        // Only use Direct2D if a hardware cursor must be composited first.
+        std::shared_ptr<ID3D11Texture2D> composed;
+        ID3D11Texture2D* source = frame.texture.Get();
+        if (captureCursor && frame.cursorVisible && !frame.cursorImage.isNull()) {
+            D3D11_TEXTURE2D_DESC desc{};
+            source->GetDesc(&desc);
+            composed = m_gpuComposer.compose(frame, QSize(desc.Width, desc.Height), true, &busy, &error);
+            if (busy) { ++m_busy; return; }
+            source = composed.get();
+        }
+        auto surface = source ? m_nv12Reader.convert(frame, source, targetSize, busy, &error) : nullptr;
+        if (busy) { ++m_busy; return; }
+        if (surface && engine.submitGpuFrame(frame.device.Get(), surface, &error)) return;
+        m_directNvenc = false;
+        m_tryNv12 = engine.acceptsNv12();
+        m_waitingForHostEncoder = !m_tryNv12 && engine.gpuCandidate();
+        DR_LOG_WARN("Direct NVENC unavailable: {}", error.toStdString());
+    }
+    if (m_tryNv12) {
+        if (m_nv12Reader.queue(frame, targetSize, captureCursor, &error)) return;
+        m_tryNv12 = false;
+        m_uploads = {};
+        m_uploadContext.Reset();
+        m_uploadDevice.Reset();
+        DR_LOG_WARN("Using software frame conversion: {}", error.toStdString());
+    }
+    QImage image = m_frameReader.read(frame.device.Get(), frame.deviceContext.Get(),
+                                      frame.texture.Get(), &error);
+    if (image.isNull()) {
+        DR_LOG_WARN("Cannot read the captured frame for the replay buffer: {}",
+                    error.toStdString());
+        return;
+    }
+
+    if (captureCursor && frame.cursorVisible && !frame.cursorImage.isNull()) {
+        drawCursor(image, frame.cursorImage, frame.cursorHotspot,
+                   QPoint(static_cast<int>(frame.cursorPosition.x),
+                          static_cast<int>(frame.cursorPosition.y)));
+    }
+    if (image.size() != targetSize) {
+        image = image.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    ++m_softwareFrames;
+    engine.submitFrame(image);
+}
+
+} // namespace dr

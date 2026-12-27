@@ -79,9 +79,16 @@ std::vector<float> AudioMixer::read(int64_t startPts, int frames)
 
 std::array<std::vector<float>, 2> AudioMixer::readSeparate(int64_t startPts, int frames)
 {
-    std::lock_guard lock(m_mutex);
-    std::array<std::vector<float>, 2> output;
-    for (auto& track : output) track.resize(static_cast<size_t>(frames) * m_channels, 0.0f);
+    Tracks output;
+    readSeparate(startPts, frames, output);
+    return output;
+}
+
+void AudioMixer::readSeparate(int64_t startPts, int frames, Tracks& output)
+{
+    for (auto& track : output) track.assign(static_cast<size_t>(std::max(0, frames)) * m_channels, 0.0f);
+    if (frames <= 0) return;
+    std::unique_lock lock(m_mutex);
     const int64_t end = startPts + frames;
     for (size_t source = 0; source < m_inputs.size(); ++source) {
         auto& input = m_inputs[source];
@@ -98,10 +105,10 @@ std::array<std::vector<float>, 2> AudioMixer::readSeparate(int64_t startPts, int
             input.blocks.pop_front();
         }
     }
+    m_readUntil = end;
+    lock.unlock();
     for (auto& track : output)
         for (float& sample : track) sample = std::isfinite(sample) ? sample : 0.0f;
-    m_readUntil = end;
-    return output;
 }
 
 } // namespace dr

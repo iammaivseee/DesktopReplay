@@ -67,3 +67,14 @@ TEST(ReplayNamingTest, KeepsRequestedExtension)
         dr::uniqueReplayPath(temp.path(), QStringLiteral("Replay_clip"), QStringLiteral("mkv"));
     EXPECT_TRUE(path.endsWith(QStringLiteral("Replay_clip.mkv")));
 }
+
+TEST(ReplayNamingTest, PreservesUnfinishedExport)
+{
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    QFile part(temp.filePath("Replay_clip.mp4.part"));
+    ASSERT_TRUE(part.open(QIODevice::WriteOnly));
+    part.close();
+    EXPECT_EQ(dr::uniqueReplayPath(temp.path(), "Replay_clip", "mp4"),
+              temp.filePath("Replay_clip_2.mp4"));
+}

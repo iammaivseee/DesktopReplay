@@ -52,9 +52,15 @@ public:
 
     // Must be set before start(); the callback may be replaced while stopped.
     void setFrameCallback(FrameCallback callback);
+    // Runs after pacing and before acquiring the next DXGI frame, even
+    // when the desktop has become static and there is no new presentation.
+    void setBeforeAcquire(std::function<void()> callback) { m_beforeAcquire = std::move(callback); }
     void setFrameRateLimit(int fps) { m_frameRateLimit.store(fps, std::memory_order_relaxed); }
 
-    bool start(const QString& monitorId, QString* error);
+    // Open DXGI on the display adapter before any external encoder selects
+    // a different GPU. Start delivering frames only when the consumer is ready.
+    using PrepareConsumer = std::function<bool(const MonitorInfo&, QString*)>;
+    bool start(const QString& monitorId, QString* error, PrepareConsumer prepare = {});
     void stop();
 
     bool isRunning() const;
@@ -69,7 +75,7 @@ signals:
     void statsChanged();
 
 private:
-    void run(QString monitorId);
+    void run(QString monitorId, std::unique_ptr<DxgiCapture> capture);
     void setState(CaptureState state, const QString& error);
     void publishStats(const CaptureStats& stats);
 
@@ -79,6 +85,7 @@ private:
     QString m_lastError;
     CaptureStats m_stats;
     FrameCallback m_callback;
+    std::function<void()> m_beforeAcquire;
 
     std::atomic<int> m_frameRateLimit{0};
     std::atomic<bool> m_stopRequested{false};

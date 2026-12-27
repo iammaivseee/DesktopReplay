@@ -21,6 +21,7 @@ struct MonitorInfo {
     QRect desktopRect;
     bool primary = false;
     LUID adapterLuid{};
+    UINT adapterVendorId = 0;
     UINT outputIndex = 0;
 
     bool operator==(const MonitorInfo&) const = default;

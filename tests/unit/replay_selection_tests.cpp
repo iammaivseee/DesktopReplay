@@ -2,6 +2,7 @@
 #include "replay/SnapshotExporter.hpp"
 
 #include <gtest/gtest.h>
+#include <QFile>
 #include <QTemporaryDir>
 
 extern "C" {
@@ -107,6 +108,59 @@ TEST(ReplaySelection, AudioIgnoresVariableEncoderDeliveryLatency)
     frozen.packets = video.snapshotLastSeconds(100);
     const auto chosen = dr::selectFrozenReplay(frozen, 3);
     EXPECT_EQ(chosen.audioStartPts, 7 * 48000);
+}
+
+TEST(ReplaySelection, MatchesInstantSaveOnKeyframeBoundaryWithSkippedFrames)
+{
+    dr::ReplayBuffer video;
+    videoFrames(video, 0, 40);
+    videoFrames(video, 50, 90);
+    dr::ReplayExportJob frozen;
+    frozen.packets = video.snapshotLastSeconds(100);
+    ASSERT_EQ(frozen.packets.size(), 80u);
+    EXPECT_DOUBLE_EQ(dr::frozenReplayDuration(frozen), 3.0);
+    EXPECT_DOUBLE_EQ(video.stats().durationSeconds, 3.0);
+    const auto selected = dr::selectFrozenReplay(frozen, 2);
+    EXPECT_EQ(selected.packets, video.snapshotLastSeconds(2));
+    ASSERT_EQ(selected.packets.size(), 50u);
+    EXPECT_DOUBLE_EQ(dr::frozenReplayDuration(selected), 2.0);
+}
+
+TEST(ReplaySelection, ExcludingMicrophoneNeverFallsBackToMixedAudio)
+{
+    dr::ReplayBuffer video, mix(1, 48000, false), system(1, 48000, false);
+    videoFrames(video, 0, 60);
+    for (int pts : {0, 48000, 49024, 95900}) {
+        push(mix, pts, 1024, true, 0);
+        push(system, pts, 1024, true, 0);
+    }
+    dr::ReplayExportJob frozen;
+    frozen.packets = video.snapshotLastSeconds(100);
+    frozen.audioPackets = mix.snapshotFromPts(0);
+    frozen.micPackets = system.snapshotFromPts(0);
+    const auto chosen = dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::SystemOnly);
+    ASSERT_EQ(chosen.audioPackets.size(), 2u);
+    EXPECT_EQ(chosen.audioPackets.front(), frozen.micPackets[1]);
+    EXPECT_EQ(chosen.audioPackets.back(), frozen.micPackets[2]);
+    EXPECT_TRUE(chosen.micPackets.empty());
+    const auto mixed = dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::Primary);
+    ASSERT_EQ(mixed.audioPackets.size(), 2u);
+    EXPECT_EQ(mixed.audioPackets.front(), frozen.audioPackets[1]);
+    EXPECT_TRUE(mixed.micPackets.empty());
+    frozen.micPackets.clear();
+    EXPECT_TRUE(dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::SystemOnly).audioPackets.empty());
+    EXPECT_TRUE(dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::Silent).audioPackets.empty());
+}
+
+TEST(ReplaySelection, InvalidPacketIsRejectedBeforeOpeningOutput)
+{
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    QString error;
+    const auto path = directory.filePath("invalid.mp4");
+    EXPECT_FALSE(dr::exportSnapshotToMp4({nullptr}, {}, path, &error));
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_FALSE(QFile::exists(path));
 }
 
 TEST(ReplaySelection, ReferencesReleaseWhenSelectionAndExportAreGone)

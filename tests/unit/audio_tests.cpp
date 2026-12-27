@@ -165,6 +165,39 @@ TEST(AudioMixerTest, MixesIndependentInputsAndClips)
     for (float value : silence) EXPECT_FLOAT_EQ(value, 0.0f);
 }
 
+TEST(AudioMixerTest, ReusedOutputDoesNotRepeatOldMicrophoneSamples)
+{
+    dr::AudioMixer mixer(48000, 2);
+    dr::AudioMixer::Tracks tracks;
+    std::vector<float> mic(960, 0.5f);
+    ASSERT_TRUE(mixer.push(1, mic.data(), 480, 2, 48000, 0, 1.0f));
+    mixer.readSeparate(0, 480, tracks);
+    ASSERT_EQ(tracks[1], mic);
+    const auto* previous = tracks[1].data();
+    mixer.readSeparate(480, 480, tracks);
+    EXPECT_EQ(previous, tracks[1].data());
+    EXPECT_EQ(tracks[1], std::vector<float>(960, 0.0f));
+}
+
+TEST(AudioEncoderTest, KeepsAllSamplesWhenFlushingPartialFrame)
+{
+    dr::AudioEncoderConfig config;
+    std::vector<int64_t> timestamps;
+    config.onPacket = [&](const AVPacket& p) { timestamps.push_back(p.pts); };
+    QString error;
+    auto encoder = dr::AudioEncoder::create(config, &error);
+    ASSERT_TRUE(encoder) << error.toStdString();
+    std::vector<float> block(960, 0.2f);
+    for (int i = 0; i < 13; ++i)
+        ASSERT_TRUE(encoder->encode(block.data(), 480, 2, 48000, i * 480, &error));
+    ASSERT_TRUE(encoder->finish(&error)) << error.toStdString();
+    ASSERT_FALSE(timestamps.empty());
+    EXPECT_EQ(encoder->samplesWritten(), 7 * 1024);
+    EXPECT_EQ(timestamps.back(), 6 * 1024);
+    for (size_t i = 1; i < timestamps.size(); ++i)
+        EXPECT_EQ(timestamps[i] - timestamps[i-1], 1024);
+}
+
 TEST(AudioMixerTest, PreservesGapsAndRejectsLateAudio)
 {
     dr::AudioMixer mixer(48000, 2);
@@ -236,6 +269,28 @@ TEST(AudioEncoderTest, EncodesSilenceToAacPackets)
     EXPECT_EQ(firstPts, 0);
     EXPECT_GT(lastPts, firstPts);
     EXPECT_GE(encoder->samplesWritten(), 48000);
+}
+
+TEST(AudioEncoderTest, ResumesAfterLongPauseWithoutEncodingMissingMinutes)
+{
+    dr::AudioEncoderConfig config;
+    std::vector<int64_t> timestamps;
+    config.onPacket = [&](const AVPacket& p) { timestamps.push_back(p.pts); };
+    QString error;
+    auto encoder = dr::AudioEncoder::create(config, &error);
+    ASSERT_TRUE(encoder);
+    std::vector<float> audio(2 * 4800, 0.1f);
+    ASSERT_TRUE(encoder->encode(audio.data(), 4800, 2, 48000, 0, &error));
+    EXPECT_FALSE(encoder->resumeAt(0, &error));
+    constexpr int64_t resume = 48000LL * 600;
+    ASSERT_TRUE(encoder->resumeAt(resume, &error));
+    ASSERT_TRUE(encoder->encode(audio.data(), 4800, 2, 48000, resume, &error));
+    ASSERT_TRUE(encoder->finish(&error));
+    ASSERT_FALSE(timestamps.empty());
+    EXPECT_LT(timestamps.size(), 15u);
+    EXPECT_GE(timestamps.back(), resume + 3072);
+    EXPECT_TRUE(std::is_sorted(timestamps.begin(), timestamps.end()));
+    EXPECT_FALSE(encoder->resumeAt(resume * 2, &error));
 }
 
 TEST(AudioEncoderTest, PreservesFirstTimestamp)

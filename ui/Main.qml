@@ -96,6 +96,143 @@ ApplicationWindow {
         if (page === currentPage) return
         if (pageDirty()) { pendingPage = page; unsavedDialog.open() } else currentPage = page
     }
+    function showUpdates() {
+        updateDialog.open()
+        if (updater.state === "idle") updater.check()
+    }
+
+    Connections {
+        target: updater
+        function onUpdateAvailable(version) {
+            if (window.active && !updateDialog.visible)
+                toast.show(qsTr("DesktopReplay %1 is available").arg(version), true)
+        }
+        function onReadyToInstall(version) {
+            if (window.active && !updateDialog.visible)
+                toast.show(qsTr("Version %1 is ready to install").arg(version), true)
+        }
+    }
+
+    Dialog {
+        id: updateDialog
+        readonly property string phase: updater.state
+        readonly property bool downloading: phase === "downloading"
+        readonly property bool busy: downloading || phase === "checking" || phase === "verifying" || phase === "launching"
+        readonly property bool failed: phase === "checkFailed" || phase === "downloadFailed"
+        readonly property int percent: updater.size > 0 ? Math.floor(100 * updater.received / updater.size) : 0
+        readonly property string statusText: {
+            switch (phase) {
+            case "checking": return qsTr("Checking GitHub for updates…")
+            case "current": return qsTr("You have the latest version")
+            case "available": return qsTr("DesktopReplay %1 is available").arg(updater.version)
+            case "downloading": return qsTr("Downloading %1 · %2%").arg(updater.version).arg(percent)
+            case "verifying": return qsTr("Verifying the installer (SHA-256)…")
+            case "ready": return qsTr("Version %1 is ready to install").arg(updater.version)
+            case "launching": return qsTr("Starting the installer…")
+            case "checkFailed": return qsTr("Could not check for updates")
+            case "downloadFailed": return qsTr("Update failed")
+            default: return qsTr("Updates")
+            }
+        }
+        readonly property string detail: {
+            if (failed) {
+                switch (updater.error) {
+                case "disk": return qsTr("Could not read or write the installer. Check free disk space and try again.")
+                case "metadata": return qsTr("GitHub returned invalid release information. Try again later.")
+                case "integrity": return qsTr("The file size or SHA-256 did not match. The installer was discarded.")
+                case "launch": return qsTr("Could not start the installer. Download it again or open GitHub.")
+                default: return qsTr("Check your internet connection and try again. (%1)").arg(updater.error)
+                }
+            }
+            if (phase === "available" && !updater.canDownload)
+                return qsTr("The installer or its checksum is not available yet. We will check again in 15 minutes.")
+            if (phase === "ready") {
+                if (app.replayPendingExports > 0) return qsTr("Wait for your replays to finish saving.")
+                if (window.pageDirty()) return qsTr("Save or discard your settings changes before installing.")
+                return qsTr("Installation will close DesktopReplay and clear the replay buffer. Save any clips you need first.")
+            }
+            if (phase === "available" || downloading) {
+                const total = (updater.size / 1048576).toFixed(1)
+                return downloading ? qsTr("%1 of %2 MiB").arg((updater.received / 1048576).toFixed(1)).arg(total)
+                                   : qsTr("Windows installer · %1 MiB").arg(total)
+            }
+            return phase === "current" ? qsTr("DesktopReplay checks automatically every 6 hours.") : ""
+        }
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(496, window.width - 40)
+        padding: 24
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { radius: 10; color: window.t.elevatedSurface; border.color: window.t.borderColor }
+        contentItem: ColumnLayout {
+            spacing: 14
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Updates"); color: window.t.textPrimary; font.pixelSize: 20; font.weight: Font.DemiBold }
+                Item { Layout.fillWidth: true }
+                Label { text: qsTr("Installed · %1").arg(app.version); color: window.t.textSecondary; font.pixelSize: 13 }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: updateDialog.statusText
+                color: updateDialog.failed ? window.t.errorColor : window.t.textPrimary
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            ProgressBar {
+                Layout.fillWidth: true
+                visible: updateDialog.busy
+                indeterminate: visible && !updateDialog.downloading
+                value: updater.size > 0 ? updater.received / updater.size : 0
+                palette.highlight: window.t.accentColor
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: updateDialog.detail
+                wrapMode: Text.Wrap
+                color: window.t.textSecondary
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                ActionButton {
+                    visible: !updateDialog.busy && updateDialog.phase !== "ready"
+                    text: qsTr("GitHub")
+                    onClicked: Qt.openUrlExternally("https://github.com/iammaivseee/DesktopReplay/releases/latest")
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    text: updateDialog.downloading ? qsTr("Hide") : qsTr("Close")
+                    onClicked: updateDialog.close()
+                }
+                ActionButton {
+                    visible: updateDialog.downloading
+                    text: qsTr("Cancel")
+                    onClicked: updater.cancel()
+                }
+                ActionButton {
+                    visible: !updateDialog.busy && updateDialog.phase !== "ready"
+                    prominent: !updater.canDownload
+                    text: qsTr("Check again")
+                    onClicked: updater.check()
+                }
+                ActionButton {
+                    visible: updater.canDownload && !updateDialog.busy && updateDialog.phase !== "ready"
+                    prominent: true
+                    text: qsTr("Download")
+                    onClicked: updater.download()
+                }
+                ActionButton {
+                    visible: updateDialog.phase === "ready"
+                    enabled: app.replayPendingExports === 0 && !window.pageDirty()
+                    prominent: true
+                    text: qsTr("Close and install")
+                    onClicked: updater.install()
+                }
+            }
+        }
+    }
+
     function requestSave(seconds) {
         if (!app.replayActive)
             return
@@ -505,7 +642,7 @@ ApplicationWindow {
                                                && (mode !== "custom" || customSeconds.acceptableInput)
         onOpened: {
             editPresets = false
-            includeMicrophone.checked = true
+            includeMicrophone.checked = app.selectionHasMicrophone
             const selected = app.initialReplayDuration()
             presetSeconds = selected
             customSeconds.text = String(selected)
@@ -639,7 +776,7 @@ ApplicationWindow {
                 CheckBox {
                     id: includeMicrophone
                     text: qsTr("Include microphone")
-                    enabled: !app.mergeAudio && app.microphoneEnabled
+                    enabled: !app.selectionAudioMerged && app.selectionHasMicrophone
                     checked: true
                     contentItem: Text {
                         text: includeMicrophone.text
@@ -650,7 +787,7 @@ ApplicationWindow {
                 }
                 Label {
                     Layout.fillWidth: true
-                    visible: app.mergeAudio && app.microphoneEnabled
+                    visible: app.selectionAudioMerged
                     text: qsTr("To save without the microphone, turn off audio merging.")
                     color: "#e87937"
                     wrapMode: Text.Wrap
@@ -736,7 +873,18 @@ ApplicationWindow {
                     color: app.replayActive ? t.successColor : t.textSecondary
                     font.pixelSize: 12
                 }
-                Label { text: "v" + app.version; color: t.textDisabled; font.pixelSize: 12 }
+                ActionButton {
+                    Layout.fillWidth: true
+                    prominent: updater.version.length > 0
+                    text: updateDialog.downloading ? qsTr("Downloading · %1%").arg(updateDialog.percent)
+                        : updater.state === "verifying" ? qsTr("Verifying…")
+                        : updater.state === "ready" ? qsTr("Install %1").arg(updater.version)
+                        : updateDialog.failed ? qsTr("Update failed")
+                        : updater.version ? qsTr("Update to %1").arg(updater.version)
+                        : updater.state === "checking" ? qsTr("Checking…")
+                        : qsTr("Updates") + " · " + app.version
+                    onClicked: window.showUpdates()
+                }
             }
         }
         Item {
@@ -935,7 +1083,7 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Encoder")
-                            description: qsTr("Auto tries available hardware encoders, then software fallback.")
+                            description: qsTr("Auto first tries the GPU connected to the selected monitor. If unavailable, it tries other encoders.")
                             ThemedComboBox {
                                 width: 200
                                 model: app.videoEncoderNames
@@ -1152,7 +1300,11 @@ ApplicationWindow {
                     Panel {
                         visible: window.currentPage === "Settings/App"
                         heading: qsTr("About")
-                        SettingRow { title: "DesktopReplay"; value: app.version + " · " + app.buildType }
+                        SettingRow {
+                            title: "DesktopReplay"
+                            value: app.version + " · " + app.buildType
+                            ActionButton { text: qsTr("Updates"); onClicked: window.showUpdates() }
+                        }
                         SettingRow { title: qsTr("Qt runtime"); value: app.qtVersion }
                     }
                     Panel {

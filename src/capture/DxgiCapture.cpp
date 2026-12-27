@@ -103,7 +103,7 @@ ID3D11DeviceContext* DxgiCapture::deviceContext() const
     return m_context ? m_context->context() : nullptr;
 }
 
-CaptureStatus DxgiCapture::acquire(int timeoutMs, CaptureFrame& frame, QString* error)
+CaptureStatus DxgiCapture::acquire(int timeoutMs, CaptureFrame& frame, QString* error, bool includeRects)
 {
     if (error != nullptr) {
         error->clear();
@@ -165,7 +165,7 @@ CaptureStatus DxgiCapture::acquire(int timeoutMs, CaptureFrame& frame, QString* 
     frame.accumulatedFrames = frameInfo.AccumulatedFrames;
     frame.hasNewImage = frameInfo.LastPresentTime.QuadPart != 0;
 
-    readMetadata(frameInfo, frame);
+    if (includeRects) readMetadata(frameInfo, frame);
     readCursor(frameInfo, frame);
 
     return CaptureStatus::Frame;
@@ -258,7 +258,7 @@ bool DxgiCapture::recover(QString* error)
     m_cursorPosition = POINT{};
 
     QString duplicationError;
-    if (createDuplication(&duplicationError)) {
+    if (m_context && createDuplication(&duplicationError)) {
         qInfo("Desktop Duplication session recreated for %s", qPrintable(m_monitor.deviceName));
         return true;
     }
@@ -267,14 +267,15 @@ bool DxgiCapture::recover(QString* error)
              qPrintable(duplicationError));
 
     QString contextError;
-    m_context = D3D11Context::create(m_monitor, &contextError);
-    if (!m_context) {
+    auto replacement = D3D11Context::create(m_monitor, &contextError);
+    if (!replacement) {
         if (error != nullptr) {
             *error = QStringLiteral("Cannot recreate the capture device: %1").arg(contextError);
         }
         return false;
     }
 
+    m_context = std::move(replacement);
     m_size = m_context->size();
     if (!createDuplication(error)) {
         return false;

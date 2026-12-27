@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.4.0
+    VERSION 0.5.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -90,6 +90,7 @@ add_library(dr_capture STATIC
     src/graphics/CursorRenderer.cpp
     src/graphics/TextureSaver.cpp
     src/graphics/GpuFrameComposer.cpp
+    src/graphics/Nv12Reader.cpp
 )
 
 target_include_directories(dr_capture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -155,6 +156,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
         src/encode/VideoEncoder.cpp
         src/replay/ReplayBuffer.cpp
         src/replay/ReplayEngine.cpp
+        src/replay/ReplayFramePipeline.cpp
         src/replay/ReplayExporter.cpp
         src/replay/ReplayNaming.cpp
         src/replay/ReplaySelection.cpp
@@ -167,6 +169,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
     )
     target_link_libraries(dr_encode PUBLIC
         speexdsp
+        dr_capture
         dr_core
         Qt6::Core
         Qt6::Gui
@@ -311,6 +314,8 @@ if(DESKTOPREPLAY_BUILD_TESTS)
 
     add_executable(dr_tests
         src/app/GlobalHotkey.cpp
+        src/app/UpdateChecker.cpp
+        tests/unit/update_tests.cpp
         tests/unit/logger_tests.cpp
         tests/unit/hotkey_tests.cpp
         tests/unit/settings_tests.cpp
@@ -325,7 +330,7 @@ if(DESKTOPREPLAY_BUILD_TESTS)
                                      tests/unit/replay_selection_tests.cpp
                                      tests/unit/audio_tests.cpp)
     endif()
-    target_link_libraries(dr_tests PRIVATE dr_core dr_capture GTest::gtest_main)
+    target_link_libraries(dr_tests PRIVATE dr_core dr_capture Qt6::Network GTest::gtest_main)
     if(TARGET dr_encode)
         target_link_libraries(dr_tests PRIVATE dr_encode)
         dr_deploy_ffmpeg_runtime(dr_tests)

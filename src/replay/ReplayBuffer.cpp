@@ -2,9 +2,12 @@
 
 extern "C" {
 #include <libavcodec/packet.h>
+#include <libavutil/mathematics.h>
+#include <libavutil/buffer.h>
 }
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 namespace dr {
@@ -31,19 +34,35 @@ ReplayBuffer::ReplayBuffer(int timeBaseNum, int timeBaseDen, bool gopAligned)
 void ReplayBuffer::push(const AVPacket& packet, int64_t captureTimeNs, uint64_t sessionId)
 {
     auto stored = std::make_shared<ReplayPacket>();
-    stored->packet = av_packet_clone(&packet);
+    // QSV can attach a full encoder bitstream allocation to a tiny packet.
+    // Holding that allocation for minutes defeats the ring's RAM budget.
+    // Compact once on ingress, then keep sharing the immutable packet.
+    if (packet.buf && packet.data && packet.size > 0
+        && packet.buf->size > size_t(packet.size) + 1024) {
+        stored->packet = av_packet_alloc();
+        if (!stored->packet || av_new_packet(stored->packet, packet.size) < 0
+            || av_packet_copy_props(stored->packet, &packet) < 0) return;
+        std::memcpy(stored->packet->data, packet.data, size_t(packet.size));
+    } else {
+        stored->packet = av_packet_clone(&packet);
+    }
     if (stored->packet == nullptr) {
         return;
     }
     stored->captureTimeNs = captureTimeNs;
     stored->sessionId = sessionId;
     stored->keyframe = (stored->packet->flags & AV_PKT_FLAG_KEY) != 0;
-    stored->memoryBytes = static_cast<size_t>(stored->packet->size) + sizeof(ReplayPacket)
-        + kOverheadBytes;
+    const auto* p = stored->packet;
+    // Some encoders keep more backing storage than the compressed payload.
+    stored->memoryBytes = (p->buf ? p->buf->size : size_t(p->size))
+        + sizeof(ReplayPacket) + sizeof(AVPacket) + kOverheadBytes;
+    for (int i = 0; i < p->side_data_elems; ++i)
+        stored->memoryBytes += p->side_data[i].size + sizeof(AVPacketSideData);
 
     std::lock_guard lock(m_mutex);
     m_packets.push_back(std::move(stored));
     m_memoryBytes += m_packets.back()->memoryBytes;
+    m_keyframes += m_packets.back()->keyframe;
 }
 
 void ReplayBuffer::clear()
@@ -51,6 +70,7 @@ void ReplayBuffer::clear()
     std::lock_guard lock(m_mutex);
     m_packets.clear();
     m_memoryBytes = 0;
+    m_keyframes = 0;
     m_evicted = 0;
 }
 
@@ -69,50 +89,62 @@ void ReplayBuffer::trim(double maxDurationSeconds, size_t maxMemoryBytes)
             if (m_packets.size() <= 1) {
                 break;
             }
-            m_memoryBytes -= m_packets.front()->memoryBytes;
-            m_packets.pop_front();
-            ++m_evicted;
+            popFrontLocked();
             continue;
         }
-        if (secondKeyframeIndexLocked() == std::numeric_limits<size_t>::max()) {
-            break;  // Only one GOP remains; it must stay decodable from its start.
-        }
-        evictFirstGopLocked();
+        // Keep at least one complete GOP. Scan it only once during eviction.
+        if (m_keyframes <= size_t(m_packets.front()->keyframe)) break;
+        do { popFrontLocked(); } while (!m_packets.empty() && !m_packets.front()->keyframe);
     }
+}
+
+void ReplayBuffer::popFrontLocked()
+{
+    m_memoryBytes -= m_packets.front()->memoryBytes;
+    m_keyframes -= m_packets.front()->keyframe;
+    m_packets.pop_front();
+    ++m_evicted;
+}
+
+void ReplayBuffer::discardAudioBefore(int64_t firstVideoPts, int videoNum, int videoDen)
+{
+    if (m_gopAligned) return;
+    const auto cutoff = av_rescale_q_rnd(firstVideoPts, {videoNum, videoDen},
+                                         {m_timeBaseNum, m_timeBaseDen}, AV_ROUND_DOWN);
+    std::lock_guard lock(m_mutex);
+    while (!m_packets.empty() && m_packets.front()->packet->pts < cutoff) popFrontLocked();
+}
+
+void ReplayBuffer::trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mixed, ReplayBuffer* systemOnly)
+{
+    if (!mixed && !systemOnly) {
+        trim(seconds, bytes);
+        return;
+    }
+    // Never hold two ring locks simultaneously. A snapshot already in the
+    // export queue keeps its own shared references, even after eviction.
+    auto first = stats().firstPts;
+    const auto pruneAudio = [&](int64_t pts) {
+        if (mixed) mixed->discardAudioBefore(pts, m_timeBaseNum, m_timeBaseDen);
+        if (systemOnly) systemOnly->discardAudioBefore(pts, m_timeBaseNum, m_timeBaseDen);
+    };
+    pruneAudio(first);
+    const auto audioBytes = (mixed ? mixed->stats().memoryBytes : 0)
+        + (systemOnly ? systemOnly->stats().memoryBytes : 0);
+    trim(seconds, !bytes ? 0 : bytes > audioBytes ? bytes - audioBytes : 1);
+    const auto next = stats().firstPts;
+    if (first != next) pruneAudio(next);
 }
 
 double ReplayBuffer::durationSecondsLocked() const
 {
-    if (m_packets.size() < 2) {
+    if (m_packets.empty()) {
         return 0.0;
     }
     const int64_t first = m_packets.front()->packet->pts;
-    const int64_t last = m_packets.back()->packet->pts;
+    const auto* tail = m_packets.back()->packet;
+    const int64_t last = tail->pts + std::max<int64_t>(m_gopAligned ? 1 : 0, tail->duration);
     return static_cast<double>(last - first) * m_timeBaseNum / m_timeBaseDen;
-}
-
-size_t ReplayBuffer::secondKeyframeIndexLocked() const
-{
-    for (size_t index = 1; index < m_packets.size(); ++index) {
-        if (m_packets[index]->keyframe) {
-            return index;
-        }
-    }
-    return std::numeric_limits<size_t>::max();
-}
-
-void ReplayBuffer::evictFirstGopLocked()
-{
-    const size_t end = secondKeyframeIndexLocked();
-    if (end == std::numeric_limits<size_t>::max()) {
-        return;
-    }
-
-    for (size_t index = 0; index < end; ++index) {
-        m_memoryBytes -= m_packets.front()->memoryBytes;
-        m_packets.pop_front();
-        ++m_evicted;
-    }
 }
 
 std::vector<ReplayPacketPtr> ReplayBuffer::snapshotLastSeconds(double seconds) const
@@ -126,34 +158,16 @@ std::vector<ReplayPacketPtr> ReplayBuffer::snapshotLastSeconds(double seconds) c
     // Never mix packets from different encoder sessions: a session change can
     // alter resolution, codec parameters or extradata.
     const uint64_t session = m_packets.back()->sessionId;
-    size_t sessionStart = m_packets.size();
-    for (size_t index = m_packets.size(); index-- > 0;) {
-        if (m_packets[index]->sessionId != session) {
-            break;
-        }
-        sessionStart = index;
-    }
-    if (sessionStart >= m_packets.size()) {
-        return snapshot;
-    }
-
-    const int64_t lastPts = m_packets.back()->packet->pts;
-    const double ticks = seconds > 0.0 ? seconds * m_timeBaseDen / m_timeBaseNum : 0.0;
-    const int64_t cutoff = lastPts - static_cast<int64_t>(ticks);
-
-    // Prefer the newest keyframe that still covers the requested duration. If
-    // the session is shorter than requested, fall back to its oldest keyframe.
+    const auto ticks = seconds > 0 ? seconds * m_timeBaseDen / m_timeBaseNum : 0.0;
+    const auto* last = m_packets.back()->packet;
+    const auto cutoff = last->pts + std::max<int64_t>(1, last->duration) - ticks;
     size_t start = std::numeric_limits<size_t>::max();
-    for (size_t index = sessionStart; index < m_packets.size(); ++index) {
-        if (!m_packets[index]->keyframe) {
-            continue;
-        }
-        if (start == std::numeric_limits<size_t>::max()) {
-            start = index;
-        }
-        if (m_packets[index]->packet->pts <= cutoff) {
-            start = index;
-        }
+    for (size_t i = m_packets.size(); i-- > 0;) {
+        const auto& packet = m_packets[i];
+        if (packet->sessionId != session) break;
+        if (!packet->keyframe) continue;
+        start = i;
+        if (packet->packet->pts <= cutoff) break;
     }
     if (start == std::numeric_limits<size_t>::max()) {
         return snapshot;
@@ -180,9 +194,8 @@ std::vector<ReplayPacketPtr> ReplayBuffer::snapshotFromPts(int64_t pts) const
         if (m_packets[index]->sessionId != session) {
             break;
         }
-        if (m_packets[index]->packet->pts >= pts) {
-            start = index;
-        }
+        if (m_packets[index]->packet->pts < pts) break;
+        start = index;
     }
     if (start >= m_packets.size()) {
         return snapshot;
@@ -206,11 +219,7 @@ ReplayBufferStats ReplayBuffer::stats() const
     if (!m_packets.empty()) {
         result.firstPts = m_packets.front()->packet->pts;
         result.lastPts = m_packets.back()->packet->pts;
-        for (const auto& packet : m_packets) {
-            if (packet->keyframe) {
-                ++result.gopCount;
-            }
-        }
+        result.gopCount = m_keyframes;
     }
     return result;
 }

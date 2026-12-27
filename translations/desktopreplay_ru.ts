@@ -2,6 +2,39 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>DesktopReplay %1 is available</source><translation>Доступна версия DesktopReplay %1</translation></message>
+        <message><source>Version %1 is ready to install</source><translation>Версия %1 готова к установке</translation></message>
+        <message><source>Checking GitHub for updates…</source><translation>Проверяем обновления на GitHub…</translation></message>
+        <message><source>You have the latest version</source><translation>Установлена последняя версия</translation></message>
+        <message><source>Downloading %1 · %2%</source><translation>Скачиваем версию %1 · %2%</translation></message>
+        <message><source>Verifying the installer (SHA-256)…</source><translation>Проверяем установщик (SHA-256)…</translation></message>
+        <message><source>Starting the installer…</source><translation>Запускаем установщик…</translation></message>
+        <message><source>Could not check for updates</source><translation>Не удалось проверить обновления</translation></message>
+        <message><source>Update failed</source><translation>Ошибка обновления</translation></message>
+        <message><source>Updates</source><translation>Обновления</translation></message>
+        <message><source>Could not read or write the installer. Check free disk space and try again.</source><translation>Не удалось прочитать или записать установщик. Проверьте свободное место на диске и повторите попытку.</translation></message>
+        <message><source>GitHub returned invalid release information. Try again later.</source><translation>GitHub вернул некорректные данные о версии. Повторите попытку позже.</translation></message>
+        <message><source>The file size or SHA-256 did not match. The installer was discarded.</source><translation>Размер или контрольная сумма SHA-256 не совпали. Установщик удалён.</translation></message>
+        <message><source>Could not start the installer. Download it again or open GitHub.</source><translation>Не удалось запустить установщик. Скачайте его заново или откройте GitHub.</translation></message>
+        <message><source>Check your internet connection and try again. (%1)</source><translation>Проверьте подключение к интернету и повторите попытку. (%1)</translation></message>
+        <message><source>The installer or its checksum is not available yet. We will check again in 15 minutes.</source><translation>Установщик или контрольная сумма пока недоступны. Повторим проверку через 15 минут.</translation></message>
+        <message><source>Wait for your replays to finish saving.</source><translation>Дождитесь окончания сохранения роликов.</translation></message>
+        <message><source>Save or discard your settings changes before installing.</source><translation>Перед установкой сохраните или отмените изменения настроек.</translation></message>
+        <message><source>Installation will close DesktopReplay and clear the replay buffer. Save any clips you need first.</source><translation>Перед установкой DesktopReplay закроется, а буфер очистится. Сначала сохраните нужные ролики.</translation></message>
+        <message><source>%1 of %2 MiB</source><translation>%1 из %2 МиБ</translation></message>
+        <message><source>Windows installer · %1 MiB</source><translation>Установщик для Windows · %1 МиБ</translation></message>
+        <message><source>DesktopReplay checks automatically every 6 hours.</source><translation>DesktopReplay проверяет обновления каждые 6 часов.</translation></message>
+        <message><source>Installed · %1</source><translation>Установлена версия %1</translation></message>
+        <message><source>Hide</source><translation>Скрыть</translation></message>
+        <message><source>Close</source><translation>Закрыть</translation></message>
+        <message><source>Check again</source><translation>Проверить ещё раз</translation></message>
+        <message><source>Download</source><translation>Скачать</translation></message>
+        <message><source>Close and install</source><translation>Закрыть и установить</translation></message>
+        <message><source>Downloading · %1%</source><translation>Загрузка · %1%</translation></message>
+        <message><source>Verifying…</source><translation>Проверка файла…</translation></message>
+        <message><source>Install %1</source><translation>Установить %1</translation></message>
+        <message><source>Update to %1</source><translation>Обновить до %1</translation></message>
+        <message><source>Checking…</source><translation>Проверка…</translation></message>
         <message><source>Video capture</source><translation>Видеозахват</translation></message>
         <message><source>Stopping capture clears the replay buffer</source><translation>При выключении захвата история буфера очищается</translation></message>
         <message><source>Could not change capture state</source><translation>Не удалось изменить состояние захвата</translation></message>
@@ -448,8 +481,8 @@
         </message>
         <message>
             <location filename="../ui/Main.qml" line="711" />
-            <source>Auto tries available hardware encoders, then software fallback.</source>
-            <translation>Автовыбор использует доступный аппаратный кодировщик или программный.</translation>
+            <source>Auto first tries the GPU connected to the selected monitor. If unavailable, it tries other encoders.</source>
+            <translation>В режиме «Авто» сначала используется видеокарта выбранного монитора. Если её кодировщик недоступен, программа пробует другие.</translation>
         </message>
         <message>
             <location filename="../ui/Main.qml" line="721" />

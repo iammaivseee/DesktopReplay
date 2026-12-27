@@ -58,7 +58,10 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
 
+    QNetworkAccessManager updateNetwork;
+    dr::UpdateChecker updater(updateNetwork, QCoreApplication::applicationVersion());
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("updater"), &updater);
     const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
     engine.rootContext()->setContextProperty(QStringLiteral("trayAvailable"), trayAvailable);
     engine.rootContext()->setContextProperty(QStringLiteral("startInBackground"), trayAvailable && qtApplication.arguments().contains(QStringLiteral("--background")));
@@ -104,12 +107,12 @@ int main(int argc, char* argv[])
         tray.setToolTip(QStringLiteral("DesktopReplay"));
         auto* showAction = trayMenu.addAction(russian ? QStringLiteral("Открыть") : QStringLiteral("Open"));
         auto* recordingAction = trayMenu.addAction(QString());
-        const auto updateRecordingAction = [&]() {
+        const auto updateRecordingAction = [recordingAction, &application, &russian]() {
             recordingAction->setText(application.replayActive()
                 ? (russian ? QStringLiteral("Выключить захват") : QStringLiteral("Stop capture"))
                 : (russian ? QStringLiteral("Включить захват") : QStringLiteral("Start capture")));
         };
-        QObject::connect(recordingAction, &QAction::triggered, &application, [&]() {
+        QObject::connect(recordingAction, &QAction::triggered, &trayMenu, [updateRecordingAction, &application]() {
             application.setRecordingEnabled(!application.replayActive());
             updateRecordingAction();
         });
@@ -119,8 +122,31 @@ int main(int argc, char* argv[])
         auto* selectiveAction = trayMenu.addAction(russian ? QStringLiteral("Выбрать длительность…") : QStringLiteral("Choose duration…"));
         QObject::connect(instantAction, &QAction::triggered, &application, &dr::Application::saveInstantReplay);
         QObject::connect(selectiveAction, &QAction::triggered, &application, &dr::Application::requestSelectiveSave);
+        auto* updatesAction = trayMenu.addAction(QString());
+        const auto refreshUpdates = [updatesAction, &updater, &russian, &tray]() {
+            QString label = updater.version().isEmpty()
+                ? (russian ? QStringLiteral("Обновления…") : QStringLiteral("Updates…"))
+                : (russian ? QStringLiteral("Обновление до %1…") : QStringLiteral("Update to %1…")).arg(updater.version());
+            if (updater.state() == "downloading" && updater.size() > 0) {
+                label = (russian ? QStringLiteral("Загрузка обновления · %1%") : QStringLiteral("Downloading update · %1%"))
+                            .arg(100 * updater.received() / updater.size());
+            } else if (updater.state() == "verifying") {
+                label = russian ? QStringLiteral("Проверка установщика…") : QStringLiteral("Verifying installer…");
+            } else if (updater.state() == "ready") {
+                label = (russian ? QStringLiteral("Установить версию %1…") : QStringLiteral("Install version %1…")).arg(updater.version());
+            } else if (updater.state() == "downloadFailed") {
+                label = russian ? QStringLiteral("Ошибка обновления…") : QStringLiteral("Update failed…");
+            }
+            updatesAction->setText(label);
+            tray.setToolTip(updater.version().isEmpty() ? QStringLiteral("DesktopReplay")
+                                                         : QStringLiteral("DesktopReplay\n") + label);
+        };
+        refreshUpdates();
+        QObject::connect(&updater, &dr::UpdateChecker::changed, &trayMenu, refreshUpdates);
+        QObject::connect(&updater, &dr::UpdateChecker::progressChanged, &trayMenu, refreshUpdates);
         auto* quitAction = trayMenu.addAction(russian ? QStringLiteral("Выход") : QStringLiteral("Quit"));
-        QObject::connect(&application, &dr::Application::languageChanged, &trayMenu, [&]() {
+        QObject::connect(&application, &dr::Application::languageChanged, &trayMenu, [=, &russian]() {
+            refreshUpdates();
             updateRecordingAction();
             showAction->setText(russian ? QStringLiteral("Открыть") : QStringLiteral("Open"));
             instantAction->setText(russian ? QStringLiteral("Сохранить запись") : QStringLiteral("Save replay"));
@@ -128,6 +154,22 @@ int main(int argc, char* argv[])
             quitAction->setText(russian ? QStringLiteral("Выход") : QStringLiteral("Quit"));
         });
         const auto showWindow = [mainWindow]() { mainWindow->showNormal(); mainWindow->raise(); mainWindow->requestActivate(); };
+        const auto showUpdates = [showWindow, mainWindow]() {
+            showWindow();
+            QMetaObject::invokeMethod(mainWindow, "showUpdates");
+        };
+        QObject::connect(updatesAction, &QAction::triggered, mainWindow, showUpdates);
+        QObject::connect(&tray, &QSystemTrayIcon::messageClicked, mainWindow, showUpdates);
+        QObject::connect(&updater, &dr::UpdateChecker::updateAvailable, &tray, [&](const QString& version) {
+            tray.showMessage(QStringLiteral("DesktopReplay"),
+                (russian ? QStringLiteral("Доступна версия %1. Нажмите, чтобы открыть обновления.")
+                         : QStringLiteral("Version %1 is available. Click to view updates.")).arg(version));
+        });
+        QObject::connect(&updater, &dr::UpdateChecker::readyToInstall, &tray, [&](const QString& version) {
+            if (!mainWindow->isActive()) tray.showMessage(QStringLiteral("DesktopReplay"),
+                (russian ? QStringLiteral("Версия %1 проверена и готова к установке.")
+                         : QStringLiteral("Version %1 is verified and ready to install.")).arg(version));
+        });
         QObject::connect(showAction, &QAction::triggered, mainWindow, showWindow);
         QObject::connect(quitAction, &QAction::triggered, &qtApplication, &QCoreApplication::quit);
         QObject::connect(&tray, &QSystemTrayIcon::activated, mainWindow, [showWindow, &trayMenu](QSystemTrayIcon::ActivationReason reason) {
@@ -160,7 +202,7 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    dr::checkForUpdates(&qtApplication, &russian);
+    updater.start();
     const int exitCode = qtApplication.exec();
     application.shutdown();
     DR_LOG_INFO("DesktopReplay exiting with code {}", exitCode);

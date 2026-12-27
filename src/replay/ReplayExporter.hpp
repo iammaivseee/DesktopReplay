@@ -60,7 +60,6 @@ signals:
 private:
     void workerLoop();
     void runJob(const ReplayExportJob& job);
-    static double durationSeconds(const ReplayExportJob& job);
 
     static constexpr std::size_t kMaxQueued = 4;
 

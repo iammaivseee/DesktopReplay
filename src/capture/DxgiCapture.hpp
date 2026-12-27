@@ -69,7 +69,7 @@ public:
     DxgiCapture(const DxgiCapture&) = delete;
     DxgiCapture& operator=(const DxgiCapture&) = delete;
 
-    CaptureStatus acquire(int timeoutMs, CaptureFrame& frame, QString* error);
+    CaptureStatus acquire(int timeoutMs, CaptureFrame& frame, QString* error, bool includeRects = true);
 
     // Recreates the duplication session, and the D3D11 context if needed.
     // Used after DXGI_ERROR_ACCESS_LOST, display mode changes or device loss.
