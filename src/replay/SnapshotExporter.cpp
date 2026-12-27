@@ -236,6 +236,10 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
             const int64_t base = packet->pts == AV_NOPTS_VALUE ? 0 : packet->pts - videoBasePts;
             packet->pts = std::max<int64_t>(0, base);
             packet->dts = std::max<int64_t>(0, originalDts - videoBasePts);
+            // Vary packet duration, keeping the capture clock and audio aligned.
+            packet->duration = videoIndex + 1 < videoPackets.size()
+                ? std::max<int64_t>(1, videoPackets[videoIndex + 1]->packet->pts - stored->packet->pts)
+                : std::max<int64_t>(1, packet->duration);
             av_packet_rescale_ts(packet, videoEncoderTimeBase, videoStreamTimeBase);
             packet->stream_index = videoStream->index;
             ++videoIndex;

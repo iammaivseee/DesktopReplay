@@ -1,4 +1,5 @@
 #include "settings/SettingsValidator.hpp"
+#include "audio/MicrophoneGain.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -105,7 +106,7 @@ SettingsValidator::Result SettingsValidator::validate(const AppSettings& input)
     note(clampValue(s.video.keyframeIntervalSeconds, 1, 10, "video.keyframeIntervalSeconds", result.warnings));
 
     note(clampValue(s.audio.systemVolume, 0, 100, "audio.systemVolume", result.warnings));
-    note(clampValue(s.audio.microphoneVolume, 0, 100, "audio.microphoneVolume", result.warnings));
+    note(clampValue(s.audio.microphoneVolume, 0, kMaxMicrophoneVolume, "audio.microphoneVolume", result.warnings));
     note(clampValue(s.audio.sampleRate, 8000, 192000, "audio.sampleRate", result.warnings));
     note(clampValue(s.audio.channels, 1, 2, "audio.channels", result.warnings));
     note(clampValue(s.audio.bitrateKbps, 64, 512, "audio.bitrateKbps", result.warnings));

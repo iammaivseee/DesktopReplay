@@ -25,6 +25,7 @@ extern "C" {
 
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QThread>
 
 #include <cstdint>
 #include <vector>
@@ -81,6 +82,48 @@ TEST(VideoEncoder, ReusesNv12AndPreservesGapsInTheMediaClock)
     ASSERT_TRUE(encoder->encodeFrame(bgra.data(), 320 * 4, 14, &error));
     ASSERT_TRUE(encoder->finish(&error)) << error.toStdString();
     EXPECT_EQ(timestamps, (std::vector<int64_t>{0, 1, 12, 13, 14}));
+}
+
+TEST(VideoEncoder, KeysFollowTimeWhenIdleFramesAreSkipped)
+{
+    VideoEncoderConfig config;
+    config.size = QSize(320, 180);
+    config.preferredEncoder = "libx264";
+    config.fps = 60;
+    config.gopSeconds = 2;
+    std::vector<int64_t> keys;
+    config.onPacket = [&](const AVPacket& p) {
+        if (p.flags & AV_PKT_FLAG_KEY) keys.push_back(p.pts);
+    };
+    QString error;
+    auto encoder = VideoEncoder::create(config, &error);
+    ASSERT_NE(encoder, nullptr);
+    QByteArray pixels(320 * 180 * 3 / 2, char(128));
+    ASSERT_TRUE(encoder->encodeNv12(pixels, 0, &error));
+    for (int pts = 6; pts <= 300; pts += 6)
+        ASSERT_TRUE(encoder->repeatFrame(pts, &error));
+    ASSERT_TRUE(encoder->finish(&error));
+    EXPECT_EQ(keys, (std::vector<int64_t>{0, 120, 240}));
+}
+
+TEST(ReplayEncoderChoice, TemporaryPressureHalvesCaptureThenRecovers)
+{
+    ReplayEngineConfig config;
+    config.size = QSize(160, 120);
+    config.fps = 60;
+    config.preferredEncoder = "libx264";
+    ReplayEngine engine;
+    QString error;
+    ASSERT_TRUE(engine.start(config, &error)) << error.toStdString();
+    engine.reportCapturePressure(true);
+    engine.reportCapturePressure(true);
+    engine.reportCapturePressure(false);
+    EXPECT_EQ(engine.captureFps(), 60);
+    for (int i = 0; i < 3; ++i) engine.reportCapturePressure(true);
+    EXPECT_EQ(engine.captureFps(), 30);
+    QThread::msleep(1550);
+    EXPECT_EQ(engine.captureFps(), 60);
+    engine.stop();
 }
 
 TEST(VideoEncoder, RejectsInvalidConfiguration)

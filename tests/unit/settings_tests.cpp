@@ -49,6 +49,7 @@ void expectSameSettings(const AppSettings& actual, const AppSettings& expected)
     EXPECT_EQ(actual.audio.sampleRate, expected.audio.sampleRate);
     EXPECT_EQ(actual.audio.bitrateKbps, expected.audio.bitrateKbps);
     EXPECT_EQ(actual.audio.microphoneEnabled, expected.audio.microphoneEnabled);
+    EXPECT_EQ(actual.audio.microphoneVolume, expected.audio.microphoneVolume);
 
     EXPECT_EQ(actual.storage.container, expected.storage.container);
     EXPECT_EQ(actual.storage.minFreeSpaceMiB, expected.storage.minFreeSpaceMiB);
@@ -92,6 +93,7 @@ TEST(AppSettingsTest, DefaultsMatchSpecification)
 
     EXPECT_TRUE(settings.audio.systemAudioEnabled);
     EXPECT_FALSE(settings.audio.microphoneEnabled);
+    EXPECT_EQ(settings.audio.microphoneVolume, 100);
     EXPECT_EQ(settings.audio.sampleRate, 48000);
     EXPECT_EQ(settings.audio.bitrateKbps, 192);
 
@@ -116,6 +118,7 @@ TEST(AppSettingsTest, JsonRoundTripPreservesValues)
     origin.video.encoder = EncoderBackend::Nvenc;
     origin.video.bitrateMbps = 35;
     origin.audio.microphoneEnabled = true;
+    origin.audio.microphoneVolume = 155;
     origin.audio.noiseSuppression = true;
     origin.audio.echoCancellation = true;
     origin.storage.container = ContainerFormat::Mkv;
@@ -162,6 +165,8 @@ TEST(SettingsValidatorTest, ClampsOutOfRangeValues)
     input.video.bitrateMbps = 500;
     input.notifications.durationMs = 100;
     input.notifications.soundVolume = 150;
+    input.audio.microphoneVolume = 230;
+    input.audio.systemVolume = 200;
 
     const auto result = SettingsValidator::validate(input);
 
@@ -172,6 +177,8 @@ TEST(SettingsValidatorTest, ClampsOutOfRangeValues)
     EXPECT_EQ(result.settings.video.bitrateMbps, 200);
     EXPECT_EQ(result.settings.notifications.durationMs, 1000);
     EXPECT_EQ(result.settings.notifications.soundVolume, 100);
+    EXPECT_EQ(result.settings.audio.microphoneVolume, 200);
+    EXPECT_EQ(result.settings.audio.systemVolume, 100);
     EXPECT_FALSE(result.warnings.isEmpty());
 }
 
@@ -258,6 +265,7 @@ TEST_F(SettingsManagerTest, PersistsChanges)
     AppSettings changed = manager.settings();
     changed.general.theme = ThemeMode::Light;
     changed.video.bitrateMbps = 35;
+    changed.audio.microphoneVolume = 200;
     manager.setSettings(changed);
     ASSERT_TRUE(manager.save());
 
@@ -265,6 +273,7 @@ TEST_F(SettingsManagerTest, PersistsChanges)
     ASSERT_TRUE(reloaded.load());
     EXPECT_EQ(reloaded.settings().general.theme, ThemeMode::Light);
     EXPECT_EQ(reloaded.settings().video.bitrateMbps, 35);
+    EXPECT_EQ(reloaded.settings().audio.microphoneVolume, 200);
 }
 
 TEST_F(SettingsManagerTest, RecoversFromDamagedFile)

@@ -29,6 +29,8 @@ struct ReplayPacket {
 
 using ReplayPacketPtr = std::shared_ptr<const ReplayPacket>;
 
+void extendStillFrame(std::vector<ReplayPacketPtr>& snapshot, int64_t endPts, int fps);
+
 struct ReplayBufferStats {
     size_t packetCount = 0;
     size_t memoryBytes = 0;

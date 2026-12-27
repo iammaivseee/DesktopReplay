@@ -3,6 +3,7 @@
 #include <QScreen>
 
 #include "capture/CaptureManager.hpp"
+#include "audio/MicrophoneGain.hpp"
 #include "replay/ReplayFramePipeline.hpp"
 #include "presentation/ThemeManager.hpp"
 #include "settings/SettingsManager.hpp"
@@ -61,6 +62,7 @@ class Application : public QObject {
     Q_PROPERTY(bool mergeAudio READ mergeAudio NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool microphoneEnabled READ microphoneEnabled NOTIFY audioSettingsChanged)
     Q_PROPERTY(int microphoneVolume READ microphoneVolume NOTIFY audioSettingsChanged)
+    Q_PROPERTY(int maxMicrophoneVolume READ maxMicrophoneVolume CONSTANT)
     Q_PROPERTY(bool audioActive READ audioActive NOTIFY replayStatsChanged)
     Q_PROPERTY(QString audioDevice READ audioDevice NOTIFY replayStatsChanged)
     Q_PROPERTY(QStringList audioOutputNames READ audioOutputNames CONSTANT)
@@ -70,6 +72,7 @@ class Application : public QObject {
     Q_PROPERTY(int audioBitrateKbps READ audioBitrateKbps NOTIFY audioSettingsChanged)
     Q_PROPERTY(int videoBitrateMbps READ videoBitrateMbps NOTIFY videoSettingsChanged)
     Q_PROPERTY(int videoFps READ videoFps NOTIFY videoSettingsChanged)
+    Q_PROPERTY(int videoCodecIndex READ videoCodecIndex NOTIFY videoSettingsChanged)
     Q_PROPERTY(int videoEncoderIndex READ videoEncoderIndex NOTIFY videoSettingsChanged)
     Q_PROPERTY(QStringList videoEncoderNames READ videoEncoderNames CONSTANT)
     Q_PROPERTY(QStringList videoMonitorNames READ videoMonitorNames CONSTANT)
@@ -152,6 +155,7 @@ public:
     bool mergeAudio() const { return m_settings.settings().audio.mergeAudio; }
     bool microphoneEnabled() const { return m_settings.settings().audio.microphoneEnabled; }
     int microphoneVolume() const { return m_settings.settings().audio.microphoneVolume; }
+    int maxMicrophoneVolume() const { return kMaxMicrophoneVolume; }
     bool noiseSuppression() const { return m_settings.settings().audio.noiseSuppression; }
     bool echoCancellation() const { return m_settings.settings().audio.echoCancellation; }
     bool audioActive() const;
@@ -163,6 +167,7 @@ public:
     int audioBitrateKbps() const;
     int videoBitrateMbps() const { return m_settings.settings().video.bitrateMbps; }
     int videoFps() const { return m_settings.settings().video.fps; }
+    int videoCodecIndex() const { return static_cast<int>(m_settings.settings().video.codec); }
     int videoEncoderIndex() const { return static_cast<int>(m_settings.settings().video.encoder); }
     QStringList videoEncoderNames() const { return {tr("Auto"), tr("NVIDIA NVENC"), tr("AMD AMF"), tr("Intel Quick Sync"), tr("Software")}; }
     QStringList videoMonitorNames() const;
@@ -220,7 +225,7 @@ public:
     Q_INVOKABLE bool applyAudioSettings(int deviceIndex, bool enabled, int volume, int bitrateKbps,
                                         int inputIndex, bool microphoneEnabled, int microphoneVolume, bool mergeAudio, bool noiseSuppression, bool echoCancellation);
     Q_INVOKABLE bool applyReplayBufferSettings(int durationSeconds, int memoryLimitMiB);
-    Q_INVOKABLE bool applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex);
+    Q_INVOKABLE bool applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex, int codecIndex);
 
 signals:
     void instantSaveSecondsChanged();

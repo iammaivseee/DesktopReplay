@@ -77,11 +77,17 @@ void ReplayFramePipeline::beforeAcquire(ReplayEngine& engine)
 
 void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame, bool captureCursor)
 {
-    if (!frame.hasNewImage || !engine.isRunning() || !frame.texture || !frame.device
+    if (!engine.isRunning() || !frame.texture || !frame.device
         || !frame.deviceContext) {
         return;
     }
 
+    // Pointer-only DXGI events can move a visible hardware cursor. When
+    // hidden or excluded, avoid converting the same desktop again.
+    const bool visible = captureCursor && frame.cursorVisible && !frame.cursorImage.isNull();
+    const bool cursorChanged = visible || m_hadCursor;
+    m_hadCursor = visible;
+    if (!frame.hasNewImage && !cursorChanged) return;
     QString error;
     if (m_captureDevice.Get() != frame.device.Get()) {
         m_captureDevice = frame.device;
@@ -93,27 +99,31 @@ void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame
         DXGI_ADAPTER_DESC desc{};
         const bool known = SUCCEEDED(frame.device.As(&dxgi))
             && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
-        m_directNvenc = !m_uploadDevice && (!known || desc.VendorId == 0x10de) && engine.gpuCandidate();
+        const auto encoder = engine.encoderName();
+        const bool nvenc = encoder.endsWith("_nvenc");
+        m_directGpu = !m_uploadDevice && known && engine.gpuCandidate()
+            && ((desc.VendorId == 0x10de && nvenc)
+                || (desc.VendorId == 0x8086 && encoder.endsWith("_qsv")));
         m_tryNv12 = m_uploadDevice || engine.acceptsNv12();
-        if (m_directNvenc) {
+        if (m_directGpu) {
             Microsoft::WRL::ComPtr<ID3D11Multithread> mt;
             if (SUCCEEDED(frame.deviceContext.As(&mt))) mt->SetMultithreadProtected(TRUE);
-        } else if (!m_uploadDevice && m_tryNv12 && engine.gpuCandidate()) {
+        } else if (nvenc && !m_uploadDevice && m_tryNv12 && engine.gpuCandidate()) {
             openNvencDevice(engine.frameSize());
         }
-        m_waitingForHostEncoder = !m_directNvenc && engine.gpuCandidate() && !m_tryNv12;
+        m_waitingForHostEncoder = !m_directGpu && engine.gpuCandidate() && !m_tryNv12;
         DR_LOG_INFO("Capture adapter vendor {:#x}, frame path: {}", desc.VendorId,
-                    m_directNvenc ? "direct D3D11" : m_tryNv12 ? "D3D11 NV12 readback" : "BGRA readback");
+                    m_directGpu ? "direct D3D11" : m_tryNv12 ? "D3D11 NV12 readback" : "BGRA readback");
     }
     // After a display/device change the first BGRA frame asks the worker
-    // to reopen NVENC in host mode. Resume GPU conversion once it is ready.
+    // to reopen the encoder in host mode. Resume GPU conversion once it is ready.
     if (m_waitingForHostEncoder && !engine.gpuCandidate()) {
         m_waitingForHostEncoder = false;
         m_tryNv12 = engine.acceptsNv12();
     }
     const QSize targetSize = engine.frameSize();
     if (m_nv12Reader.full()) { ++m_busy; return; }
-    if (m_directNvenc) {
+    if (m_directGpu) {
         bool busy = false;
         // The video processor can scale the original DXGI texture directly.
         // Only use Direct2D if a hardware cursor must be composited first.
@@ -129,10 +139,10 @@ void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame
         auto surface = source ? m_nv12Reader.convert(frame, source, targetSize, busy, &error) : nullptr;
         if (busy) { ++m_busy; return; }
         if (surface && engine.submitGpuFrame(frame.device.Get(), surface, &error)) return;
-        m_directNvenc = false;
+        m_directGpu = false;
         m_tryNv12 = engine.acceptsNv12();
         m_waitingForHostEncoder = !m_tryNv12 && engine.gpuCandidate();
-        DR_LOG_WARN("Direct NVENC unavailable: {}", error.toStdString());
+        DR_LOG_WARN("Direct GPU encoding unavailable: {}", error.toStdString());
     }
     if (m_tryNv12) {
         if (m_nv12Reader.queue(frame, targetSize, captureCursor, &error)) return;

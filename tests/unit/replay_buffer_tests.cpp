@@ -51,6 +51,21 @@ void pushFrames(ReplayBuffer& buffer, int first, int count, int gop, uint64_t se
 
 }  // namespace
 
+TEST(ReplayBuffer, StillImageDurationIsBoundedAndPrivateToSnapshot)
+{
+    ReplayBuffer buffer(1, 60);
+    pushFrames(buffer, 0, 60, 30);
+    auto frozen = buffer.snapshotLastSeconds(2);
+    auto concurrent = frozen;
+    extendStillFrame(frozen, 71, 60);
+    EXPECT_EQ(frozen.back()->packet->duration, 12);
+    EXPECT_EQ(concurrent.back()->packet->duration, 0);
+    EXPECT_EQ(frozen.back()->packet->data, concurrent.back()->packet->data);
+    EXPECT_DOUBLE_EQ(buffer.stats().durationSeconds, 1.0);
+    extendStillFrame(frozen, 2000, 60);
+    EXPECT_EQ(frozen.back()->packet->duration, 30);
+}
+
 TEST(ReplayBuffer, PushesPacketsAndReportsStats)
 {
     ReplayBuffer buffer;

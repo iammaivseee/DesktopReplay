@@ -4,6 +4,7 @@ param(
     [ValidateSet('IntelAuto','IntelNvenc','NvidiaAuto')]
     [string]$Mode = 'IntelAuto',
     [switch]$Stress,
+    [switch]$Idle,
     [switch]$NoCursor,
     [switch]$HalfRate,
     [switch]$Scale720
@@ -19,6 +20,7 @@ $options = switch ($Mode) {
     'NvidiaAuto'  { '--auto' }
 }
 $options = @($options)
+if ($Idle) { $options += '--idle' }
 if ($Stress) { $options += '--stress' }
 if ($NoCursor) { $options += '--no-cursor' }
 if ($HalfRate) { $options += '--30fps' }

@@ -95,6 +95,7 @@ struct VideoSettings {
 };
 
 struct AudioSettings {
+    bool operator==(const AudioSettings&) const = default;
     bool systemAudioEnabled = true;
     QString outputDeviceId;  // empty means the system default device
     bool followDefaultDevice = true;

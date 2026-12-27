@@ -1,5 +1,6 @@
 #include "encode/AudioEncoder.hpp"
 #include "audio/AudioMixer.hpp"
+#include "audio/MicrophoneGain.hpp"
 #include "audio/VoiceProcessor.hpp"
 #include "replay/ReplayDiskSpace.hpp"
 #include <cmath>
@@ -38,7 +39,7 @@ TEST(ReplayDiskSpaceTest, ResolvesExistingParentOfNewDirectory)
     EXPECT_GE(dr::replayAvailableBytes(directory.filePath("new/subfolder")), 0);
 }
 
-TEST(AudioExportTest, TrimsAudioAtFrozenVideoEnd)
+static void verifyAudioEnd(bool adaptive)
 {
     QTemporaryDir directory;
     ASSERT_TRUE(directory.isValid());
@@ -52,7 +53,7 @@ TEST(AudioExportTest, TrimsAudioAtFrozenVideoEnd)
     ASSERT_NE(videoEncoder, nullptr) << error.toStdString();
     const auto videoInfo = videoEncoder->streamInfo();
     std::vector<uint8_t> pixels(160 * 120 * 4, 80);
-    for (int i = 0; i < 60; ++i)
+    for (int i = 0; i < 60; i += (adaptive && i < 30) ? 3 : 1)
         ASSERT_TRUE(videoEncoder->encodeFrame(pixels.data(), 160 * 4, i, &error));
     ASSERT_TRUE(videoEncoder->finish(&error));
     dr::AudioEncoderConfig audioConfig;
@@ -73,6 +74,7 @@ TEST(AudioExportTest, TrimsAudioAtFrozenVideoEnd)
     const double videoEnd = format->streams[0]->duration * av_q2d(format->streams[0]->time_base);
     const double audioEnd = format->streams[1]->duration * av_q2d(format->streams[1]->time_base);
     EXPECT_NEAR(videoEnd, 2.0, 0.001);
+    EXPECT_EQ(format->streams[0]->nb_frames, adaptive ? 40 : 60);
     EXPECT_LE(audioEnd, videoEnd);
     EXPECT_GT(audioEnd, videoEnd - 0.025);
     avformat_close_input(&format);
@@ -86,6 +88,43 @@ TEST(AudioExportTest, TrimsAudioAtFrozenVideoEnd)
     EXPECT_EQ(format->streams[2]->codecpar->codec_type, AVMEDIA_TYPE_AUDIO);
     EXPECT_GT(format->streams[2]->duration, 0);
     avformat_close_input(&format);
+}
+
+TEST(AudioExportTest, TrimsAudioAtFrozenVideoEnd) { verifyAudioEnd(false); }
+
+TEST(AudioExportTest, IdleThenMotionKeepsAudioAndVideoAligned) { verifyAudioEnd(true); }
+
+TEST(MicrophoneGainTest, BoostsOnlyQuietVoiceAndReportsRecordedPeak)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> system(960, 0.1f), mic(960, 0.25f);
+    ASSERT_TRUE(mixer.push(0, system.data(), 480, 2, 48000, 0, 1.0f));
+    ASSERT_TRUE(mixer.push(1, mic.data(), 480, 2, 48000, 0, 1.0f));
+    const auto tracks = mixer.readSeparate(0, 480);
+    for (const int percent : {-1, 0, 50, 100, 150, 200, 201}) {
+        auto voice = tracks[1];
+        const float expected = 0.25f * std::clamp(percent, 0, 200) / 100.0f;
+        EXPECT_FLOAT_EQ(dr::applyMicrophoneVolume(voice, percent), expected);
+        for (const float sample : voice) EXPECT_FLOAT_EQ(sample, expected);
+    }
+    EXPECT_EQ(tracks[0], system);
+}
+
+TEST(MicrophoneGainTest, SoftensBoostedPeaksAndPreservesUnity)
+{
+    std::vector<float> samples{-1.0f, -0.75f, -0.1f, 0.0f, 0.1f, 0.75f, 1.0f};
+    auto original = samples;
+    EXPECT_FLOAT_EQ(dr::applyMicrophoneVolume(samples, 100), 1.0f);
+    EXPECT_EQ(samples, original);
+    const auto peak = dr::applyMicrophoneVolume(samples, 200);
+    EXPECT_GT(peak, 0.95f);
+    EXPECT_LT(peak, 1.0f);
+    EXPECT_FLOAT_EQ(samples.back(), peak);
+    EXPECT_FLOAT_EQ(samples.front(), -peak);
+    EXPECT_FLOAT_EQ(samples[2], -0.2f);
+    EXPECT_FLOAT_EQ(samples[4], 0.2f);
+    EXPECT_LT(samples[5], samples[6]);
+    EXPECT_GT(samples[5], 0.9f);
 }
 
 TEST(VoiceProcessorTest, DisabledPreservesStereoSamples)

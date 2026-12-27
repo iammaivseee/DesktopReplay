@@ -27,7 +27,8 @@ private:
     GpuFrameComposer m_gpuComposer;
     Nv12Reader m_nv12Reader;
     Microsoft::WRL::ComPtr<ID3D11Device> m_captureDevice;
-    bool m_directNvenc = false;
+    bool m_directGpu = false;
+    bool m_hadCursor = false;
     bool m_tryNv12 = false;
     bool m_waitingForHostEncoder = false;
     uint64_t m_converted = 0, m_busy = 0, m_softwareFrames = 0;

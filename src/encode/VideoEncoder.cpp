@@ -2,6 +2,7 @@
 
 #include "diagnostics/Logger.hpp"
 #include <d3d11.h>
+#include <wrl/client.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -57,6 +58,8 @@ AVPixelFormat supportedPixelFormat(const AVCodecContext* context, const AVCodec*
 
 QStringList encoderCandidates(const QString& preferred)
 {
+    // Do not silently substitute H.264 for a requested HEVC or AV1 stream.
+    if (preferred.startsWith("hevc_") || preferred.startsWith("av1_")) return {preferred};
     QStringList names;
     if (!preferred.isEmpty()) {
         names.append(preferred);
@@ -117,7 +120,7 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
 {
     QStringList attempts;
 
-    const QStringList candidates = config.d3dDevice ? QStringList{QStringLiteral("h264_nvenc")} : encoderCandidates(config.preferredEncoder);
+    const QStringList candidates = config.d3dDevice ? QStringList{config.preferredEncoder} : encoderCandidates(config.preferredEncoder);
     for (const QString& name : candidates) {
         const AVCodec* codec = avcodec_find_encoder_by_name(name.toUtf8().constData());
         if (codec == nullptr) {
@@ -154,7 +157,9 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
         context->color_primaries = AVCOL_PRI_BT709;
         context->color_trc = AVCOL_TRC_BT709;
 
-        AVPixelFormat pixelFormat = config.d3dDevice ? AV_PIX_FMT_D3D11 : supportedPixelFormat(context, codec);
+        const bool qsv = name.endsWith("_qsv");
+        const auto hwFormat = qsv ? AV_PIX_FMT_QSV : AV_PIX_FMT_D3D11;
+        AVPixelFormat pixelFormat = config.d3dDevice ? hwFormat : supportedPixelFormat(context, codec);
         if (config.d3dDevice) {
             AVBufferRef* device = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
             int hr = device ? 0 : AVERROR(ENOMEM);
@@ -165,13 +170,34 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
                 d3d->device->AddRef();
                 hr = av_hwdevice_ctx_init(device);
             }
+            if (hr >= 0 && qsv) {
+                AVBufferRef* intel = nullptr;
+                hr = av_hwdevice_ctx_create_derived(&intel, AV_HWDEVICE_TYPE_QSV, device, 0);
+                av_buffer_unref(&device);
+                device = intel;
+            }
             AVBufferRef* frames = hr >= 0 ? av_hwframe_ctx_alloc(device) : nullptr;
             if (hr >= 0 && !frames) hr = AVERROR(ENOMEM);
             if (frames) {
                 auto* f = reinterpret_cast<AVHWFramesContext*>(frames->data);
-                f->format = AV_PIX_FMT_D3D11; f->sw_format = AV_PIX_FMT_NV12;
-                f->width = config.size.width(); f->height = config.size.height(); f->initial_pool_size = 0; // The compositor supplies the textures.
+                f->format = hwFormat; f->sw_format = AV_PIX_FMT_NV12;
+                f->width = config.size.width();
+                f->height = config.size.height();
+                // QSV owns its surfaces. NVENC accepts the compositor's leases.
+                f->initial_pool_size = 0;
                 hr = av_hwframe_ctx_init(frames);
+                if (hr >= 0 && qsv) {
+                    AVFrame* probe = av_frame_alloc();
+                    AVFrame* mapped = av_frame_alloc();
+                    hr = probe && mapped ? av_hwframe_get_buffer(frames, probe, 0) : AVERROR(ENOMEM);
+                    if (hr >= 0) {
+                        mapped->format = AV_PIX_FMT_D3D11;
+                        hr = av_hwframe_map(mapped, probe, AV_HWFRAME_MAP_WRITE | AV_HWFRAME_MAP_DIRECT);
+                        if (hr >= 0 && !mapped->data[0]) hr = AVERROR(EINVAL);
+                    }
+                    av_frame_free(&mapped);
+                    av_frame_free(&probe);
+                }
             }
             av_buffer_unref(&device);
             if (hr < 0) {
@@ -188,7 +214,8 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
 
         context->pix_fmt = pixelFormat;
 
-        if (name == QStringLiteral("h264_nvenc")) {
+        if (name.endsWith("_nvenc")) {
+            av_opt_set_int(context->priv_data, "forced-idr", 1, 0);
             // P1 overshoots CBR on rapid motion, shortening the replay under memory pressure.
             av_opt_set(context->priv_data, "preset", "p3", 0);
             av_opt_set(context->priv_data, "tune", "hq", 0);
@@ -196,10 +223,12 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
                 av_opt_set_int(context->priv_data, "surfaces", 4, 0);
                 av_opt_set_int(context->priv_data, "delay", 2, 0);
             }
-        } else if (name == QStringLiteral("h264_qsv")) {
+        } else if (qsv) {
             av_opt_set(context->priv_data, "preset", "veryfast", 0);
+            av_opt_set_int(context->priv_data, "forced_idr", 1, 0);
             av_opt_set_int(context->priv_data, "async_depth", 2, 0);
         } else if (name == QStringLiteral("libx264")) {
+            if (config.onPacket) av_opt_set(context->priv_data, "tune", "zerolatency", 0);
             av_opt_set(context->priv_data, "preset", "veryfast", 0);
         }
 
@@ -211,16 +240,16 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
             if (result < 0) rcResult = result;
         };
         const QByteArray qp = QByteArray::number(std::clamp(config.quality, 1, 51));
-        if (name == QStringLiteral("h264_nvenc")) {
+        if (name.endsWith("_nvenc")) {
             option("rc", config.rateControl == 2 ? "constqp" : config.rateControl == 1 ? "vbr" : "cbr");
             if (config.rateControl == 2) option("qp", qp.constData());
-        } else if (name == QStringLiteral("h264_amf")) {
+        } else if (name.endsWith("_amf")) {
             option("rc", config.rateControl == 2 ? "cqp" : config.rateControl == 1 ? "vbr_peak" : "cbr");
             if (config.rateControl == 2) {
                 option("qp_i", qp.constData());
                 option("qp_p", qp.constData());
             }
-        } else if (name == QStringLiteral("h264_qsv") && config.rateControl == 2) {
+        } else if (qsv && config.rateControl == 2) {
             context->flags |= AV_CODEC_FLAG_QSCALE;
             context->global_quality = std::clamp(config.quality, 1, 51) * FF_QP2LAMBDA;
         } else if (name == QStringLiteral("libx264")) {
@@ -344,7 +373,7 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
     }
 
     if (error != nullptr) {
-        *error = QStringLiteral("No H.264 encoder could be opened:\n%1").arg(attempts.join('\n'));
+        *error = QStringLiteral("No compatible video encoder could be opened:\n%1").arg(attempts.join('\n'));
     }
     return false;
 }
@@ -448,6 +477,16 @@ bool VideoEncoder::encodeNv12(const QByteArray& pixels, int64_t pts, QString* er
     return repeatFrame(pts, error);
 }
 
+void VideoEncoder::stampFrame(AVFrame* frame, int64_t pts)
+{
+    frame->pts = pts;
+    // GOP length is normally counted in frames. Keep seek points equally
+    // spaced in media time even when idle frames are skipped.
+    const bool key = pts >= m_nextKeyPts;
+    frame->pict_type = key ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+    if (key) m_nextKeyPts = pts + std::max(1, m_codec->gop_size);
+}
+
 bool VideoEncoder::repeatFrame(int64_t pts, QString* error)
 {
     if (!m_frame || !m_codec) {
@@ -456,7 +495,7 @@ bool VideoEncoder::repeatFrame(int64_t pts, QString* error)
     }
     // The encoder retains buffer references, not this frame's PTS. Reuse
     // immutable YUV planes until a new image needs a writable frame.
-    m_frame->pts = pts;
+    stampFrame(m_frame, pts);
     int result;
     while ((result = avcodec_send_frame(m_codec, m_frame)) == AVERROR(EAGAIN)) {
         if (!writeAvailablePackets(error)) {
@@ -482,6 +521,39 @@ bool VideoEncoder::encodeTexture(const std::shared_ptr<ID3D11Texture2D>& texture
     }
     AVFrame* frame = av_frame_alloc();
     if (!frame) { if (error) *error = QStringLiteral("Cannot allocate GPU frame"); return false; }
+    if (m_pixelFormat == AV_PIX_FMT_QSV) {
+        AVFrame* mapped = av_frame_alloc();
+        int result = mapped ? av_hwframe_get_buffer(m_codec->hw_frames_ctx, frame, 0) : AVERROR(ENOMEM);
+        if (result >= 0) {
+            mapped->format = AV_PIX_FMT_D3D11;
+            result = av_hwframe_map(mapped, frame, AV_HWFRAME_MAP_WRITE | AV_HWFRAME_MAP_DIRECT);
+        }
+        if (result >= 0 && mapped->data[0]) {
+            auto* target = reinterpret_cast<ID3D11Texture2D*>(mapped->data[0]);
+            Microsoft::WRL::ComPtr<ID3D11Device> device;
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+            texture->GetDevice(&device);
+            device->GetImmediateContext(&context);
+            const auto slice = static_cast<UINT>(reinterpret_cast<uintptr_t>(mapped->data[1]));
+            context->CopySubresourceRegion(target, slice, 0, 0, 0, texture.get(), 0, nullptr);
+        } else if (result >= 0) result = AVERROR(EINVAL);
+        av_frame_free(&mapped);
+        if (result >= 0) {
+            frame->width = m_size.width();
+            frame->height = m_size.height();
+            stampFrame(frame, pts);
+            while ((result = avcodec_send_frame(m_codec, frame)) == AVERROR(EAGAIN)) {
+                if (!writeAvailablePackets(error)) { av_frame_free(&frame); return false; }
+            }
+        }
+        av_frame_free(&frame);
+        if (result < 0) {
+            if (error) *error = QStringLiteral("QSV texture submission failed: %1").arg(avError(result));
+            return false;
+        }
+        ++m_framesWritten;
+        return writeAvailablePackets(error);
+    }
     // Tie the composited surface to FFmpeg's last reference. NVENC may hold
     // several frames asynchronously, so the capture thread cannot overwrite
     // the texture until the AVBuffer release callback drops this lease.
@@ -500,7 +572,7 @@ bool VideoEncoder::encodeTexture(const std::shared_ptr<ID3D11Texture2D>& texture
         frame->width = m_size.width();
         frame->height = m_size.height();
         frame->data[0] = frame->buf[0]->data; // Non-array texture, slice 0.
-        frame->pts = pts;
+        stampFrame(frame, pts);
         while ((result = avcodec_send_frame(m_codec, frame)) == AVERROR(EAGAIN)) {
             if (!writeAvailablePackets(error)) { av_frame_free(&frame); return false; }
         }
@@ -603,7 +675,7 @@ VideoStreamInfo VideoEncoder::streamInfo() const
     }
     info.codecId = m_codec->codec_id;
     info.size = QSize(m_codec->width, m_codec->height);
-    info.pixelFormat = static_cast<int>(m_codec->pix_fmt);
+    info.pixelFormat = m_codec->hw_frames_ctx ? AV_PIX_FMT_NV12 : static_cast<int>(m_codec->pix_fmt);
     info.timeBaseNum = m_codec->time_base.num;
     info.timeBaseDen = m_codec->time_base.den;
     if (m_codec->extradata != nullptr && m_codec->extradata_size > 0) {

@@ -10,7 +10,7 @@ ApplicationWindow {
     property string pendingPage: ""
     function pageDirty() {
         if (currentPage === "Audio/System") return audioScroll.hasChanges
-        if (currentPage === "Video") return mainScroll.videoFpsDraft !== app.videoFps || mainScroll.videoBitrateDraft !== app.videoBitrateMbps || mainScroll.videoEncoderDraft !== app.videoEncoderIndex || mainScroll.videoMonitorDraft !== app.videoMonitorIndex || mainScroll.videoResolutionDraft !== app.videoResolutionIndex || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
+        if (currentPage === "Video") return mainScroll.videoCodecDraft !== app.videoCodecIndex || mainScroll.videoFpsDraft !== app.videoFps || mainScroll.videoBitrateDraft !== app.videoBitrateMbps || mainScroll.videoEncoderDraft !== app.videoEncoderIndex || mainScroll.videoMonitorDraft !== app.videoMonitorIndex || mainScroll.videoResolutionDraft !== app.videoResolutionIndex || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
         if (currentPage === "Replay/Buffer") return mainScroll.bufferDurationDraft !== app.replayConfiguredSeconds || mainScroll.bufferMemoryDraft !== app.replayMemoryLimitMiB
         if (currentPage === "Settings/Hotkeys") return instantHotkeyInput.text !== app.instantSaveHotkey || selectiveHotkeyInput.text !== app.selectiveSaveHotkey
         if (currentPage === "Settings/App") return notificationText.text !== app.notificationMessage
@@ -18,7 +18,7 @@ ApplicationWindow {
     }
     function applyCurrentPage() {
         if (currentPage === "Audio/System") return app.applyAudioSettings(audioScroll.draftDevice, audioScroll.draftEnabled, audioScroll.draftVolume, audioScroll.draftBitrate, audioScroll.draftMicDevice, audioScroll.draftMicEnabled, audioScroll.draftMicVolume, audioScroll.draftMergeAudio, audioScroll.draftNoise, audioScroll.draftEcho)
-        if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft)
+        if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft)
         if (currentPage === "Replay/Buffer") return app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft)
         if (currentPage === "Settings/Hotkeys") return app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text)
         if (currentPage === "Settings/App") return app.setNotificationSettings(notificationCorner.tokens[notificationCorner.currentIndex], notificationText.text, noticeDuration.checked, noticeFilename.checked, noticePath.checked, noticeReplace.checked)
@@ -26,7 +26,7 @@ ApplicationWindow {
     }
     function discardCurrentPage() {
         if (currentPage === "Audio/System") { audioScroll.draftDevice = app.audioOutputIndex; audioScroll.draftEnabled = app.systemAudioEnabled; audioScroll.draftVolume = app.audioVolume; audioScroll.draftBitrate = app.audioBitrateKbps; audioScroll.draftMicDevice = app.audioInputIndex; audioScroll.draftMicEnabled = app.microphoneEnabled; audioScroll.draftMicVolume = app.microphoneVolume; audioScroll.draftMergeAudio = app.mergeAudio; audioScroll.draftNoise = app.noiseSuppression; audioScroll.draftEcho = app.echoCancellation }
-        if (currentPage === "Video") { mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
+        if (currentPage === "Video") { mainScroll.videoCodecDraft = app.videoCodecIndex; mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
         if (currentPage === "Replay/Buffer") { mainScroll.bufferDurationDraft = app.replayConfiguredSeconds; mainScroll.bufferMemoryDraft = app.replayMemoryLimitMiB }
         if (currentPage === "Settings/Hotkeys") { instantHotkeyInput.text = app.instantSaveHotkey; selectiveHotkeyInput.text = app.selectiveSaveHotkey }
         if (currentPage === "Settings/App") notificationText.text = app.notificationMessage
@@ -896,6 +896,7 @@ ApplicationWindow {
                 property int bufferMemoryDraft: app.replayMemoryLimitMiB
                 property int videoFpsDraft: app.videoFps
                 property int videoBitrateDraft: app.videoBitrateMbps
+                property int videoCodecDraft: app.videoCodecIndex
                 property int videoEncoderDraft: app.videoEncoderIndex
                 property int videoMonitorDraft: app.videoMonitorIndex
                 property int videoResolutionDraft: app.videoResolutionIndex
@@ -905,6 +906,7 @@ ApplicationWindow {
                     bufferMemoryDraft = app.replayMemoryLimitMiB
                     videoFpsDraft = app.videoFps
                     videoBitrateDraft = app.videoBitrateMbps
+                    videoCodecDraft = app.videoCodecIndex
                     videoEncoderDraft = app.videoEncoderIndex
                     videoMonitorDraft = app.videoMonitorIndex
                     videoResolutionDraft = app.videoResolutionIndex
@@ -1082,13 +1084,24 @@ ApplicationWindow {
                             }
                         }
                         SettingRow {
+                            title: qsTr("Video codec")
+                            description: qsTr("HEVC and AV1 need hardware support. Lower the bitrate to use less memory.")
+                            ThemedComboBox {
+                                width: 200
+                                model: ["H.264", "HEVC (H.265)", "AV1"]
+                                enabled: mainScroll.videoEncoderDraft !== 4
+                                currentIndex: mainScroll.videoCodecDraft
+                                onActivated: function(index) { mainScroll.videoCodecDraft = index }
+                            }
+                        }
+                        SettingRow {
                             title: qsTr("Encoder")
                             description: qsTr("Auto first tries the GPU connected to the selected monitor. If unavailable, it tries other encoders.")
                             ThemedComboBox {
                                 width: 200
                                 model: app.videoEncoderNames
                                 currentIndex: mainScroll.videoEncoderDraft
-                                onActivated: function(index) { mainScroll.videoEncoderDraft = index }
+                                onActivated: function(index) { mainScroll.videoEncoderDraft = index; if (index === 4) mainScroll.videoCodecDraft = 0 }
                             }
                         }
                         RowLayout {
@@ -1096,7 +1109,8 @@ ApplicationWindow {
                             ActionButton {
                                 text: qsTr("Apply video settings")
                                 prominent: true
-                                enabled: mainScroll.videoMonitorDraft !== app.videoMonitorIndex
+                                enabled: mainScroll.videoCodecDraft !== app.videoCodecIndex
+                                         || mainScroll.videoMonitorDraft !== app.videoMonitorIndex
                                          || mainScroll.videoResolutionDraft !== app.videoResolutionIndex
                                          || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
                                          || mainScroll.videoFpsDraft !== app.videoFps
@@ -1108,10 +1122,10 @@ ApplicationWindow {
                                                               mainScroll.videoEncoderDraft,
                                                               app.videoMonitorIds[mainScroll.videoMonitorDraft],
                                                               mainScroll.videoResolutionDraft,
-                                                              mainScroll.videoRateControlDraft))
+                                                              mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft))
                                         toast.show(qsTr("Video settings applied; replay history restarted"), true)
                                     else
-                                        toast.show(qsTr("Could not apply video settings"), false)
+                                        toast.show(mainScroll.videoCodecDraft === 0 ? qsTr("Could not apply video settings") : qsTr("Could not start this codec. Try another encoder or H.264."), false)
                                 }
                             }
                         }
@@ -1336,9 +1350,9 @@ ApplicationWindow {
                 property bool draftNoise: app.noiseSuppression
                 property bool draftEcho: app.echoCancellation
                 property bool draftMergeAudio: app.mergeAudio
-                property bool hasChanges: draftNoise !== app.noiseSuppression || draftEcho !== app.echoCancellation || draftMergeAudio !== app.mergeAudio || draftMicEnabled !== app.microphoneEnabled
+                readonly property bool hasChanges: restartNeeded || draftMicVolume !== app.microphoneVolume
+                readonly property bool restartNeeded: draftNoise !== app.noiseSuppression || draftEcho !== app.echoCancellation || draftMergeAudio !== app.mergeAudio || draftMicEnabled !== app.microphoneEnabled
                                           || draftMicDevice !== app.audioInputIndex
-                                          || draftMicVolume !== app.microphoneVolume
                                           || draftEnabled !== app.systemAudioEnabled
                                           || draftDevice !== app.audioOutputIndex
                                           || draftVolume !== app.audioVolume
@@ -1379,7 +1393,15 @@ ApplicationWindow {
                             toast.show(ok ? qsTr("Audio settings applied; check capture status above") : qsTr("Could not apply audio settings; see diagnostics"), ok)
                         }
                     }
-                    Label { Layout.fillWidth: true; visible: audioScroll.hasChanges; text: qsTr("Applying restarts the replay buffer and discards footage buffered so far"); color: t.textSecondary; wrapMode: Text.Wrap }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: audioScroll.hasChanges
+                        text: audioScroll.restartNeeded
+                              ? qsTr("Applying restarts the replay buffer and discards footage buffered so far")
+                              : qsTr("Changing microphone volume keeps your replay history.")
+                        color: t.textSecondary
+                        wrapMode: Text.Wrap
+                    }
                     Panel {
                         heading: qsTr("System audio")
 
@@ -1459,19 +1481,6 @@ ApplicationWindow {
                             ThemedSwitch { checked: audioScroll.draftEcho; onClicked: audioScroll.draftEcho = checked }
                         }
                         SettingRow {
-                            title: qsTr("Input level")
-                            description: qsTr("Speak into the microphone to check the signal while recording is active")
-                            ProgressBar {
-                                id: micMeter
-                                width: 180; from: 0; to: 1; value: app.microphoneLevel
-                                background: Rectangle { implicitWidth: 180; implicitHeight: 10; radius: 5; color: window.t.controlBackground; border.color: window.t.borderColor }
-                                contentItem: Item {
-                                    implicitHeight: 10
-                                    Rectangle { width: parent.width * micMeter.visualPosition; height: parent.height; radius: 5; color: window.t.accentColor }
-                                }
-                            }
-                        }
-                        SettingRow {
                             title: qsTr("Merge audio")
                             description: qsTr("Combine system sound and microphone in one track")
                             ThemedSwitch { checked: audioScroll.draftMergeAudio; onClicked: audioScroll.draftMergeAudio = checked }
@@ -1503,15 +1512,36 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Volume")
+                            description: qsTr("Above 100% boosts your voice in recordings only.")
                             RowLayout {
                                 spacing: 10
                                 ThemedSlider {
                                     Layout.preferredWidth: 180; Layout.minimumWidth: 180; Layout.maximumWidth: 180
-                                    from: 0; to: 100; stepSize: 5
+                                    from: 0; to: app.maxMicrophoneVolume; stepSize: 5
+                                    snapMode: Slider.SnapAlways
+                                    Accessible.name: qsTr("Microphone volume")
                                     value: audioScroll.draftMicVolume
                                     onMoved: audioScroll.draftMicVolume = Math.round(value)
                                 }
                                 Label { Layout.preferredWidth: 55; Layout.minimumWidth: 55; Layout.maximumWidth: 55; text: audioScroll.draftMicVolume + qsTr(" %"); color: t.textPrimary }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Input level")
+                            description: qsTr("Speak into the microphone to check the signal while recording is active")
+                            ProgressBar {
+                                id: micMeter
+                                width: 245; from: 0; to: 1; value: app.microphoneLevel
+                                background: Rectangle { implicitWidth: 245; implicitHeight: 10; radius: 5; color: window.t.controlBackground; border.color: window.t.borderColor }
+                                contentItem: Item {
+                                    implicitHeight: 10
+                                    Rectangle {
+                                        width: parent.width * micMeter.visualPosition
+                                        height: parent.height
+                                        radius: 5
+                                        color: micMeter.value >= 0.95 ? window.t.warningColor : window.t.accentColor
+                                    }
+                                }
                             }
                         }
                     }

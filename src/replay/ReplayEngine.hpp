@@ -11,6 +11,7 @@
 #include <QSize>
 #include <QString>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -33,6 +34,7 @@ struct ReplayEngineConfig {
     int gopSeconds = 2;
     QString preferredEncoder;
     unsigned captureVendorId = 0;
+    QString codec = QStringLiteral("h264");
 
     // On hybrid laptops, prefer the integrated display adapter in Auto mode.
     // Explicit user choices and the existing FFmpeg fallback chain still apply.
@@ -81,6 +83,9 @@ public:
     // encoding can never grow memory without bound.
     void submitFrame(const QImage& frame);
     bool gpuCandidate() const;
+    int captureFps() const { return backlogged() ? std::max(1, m_config.fps / 2) : m_config.fps; }
+    void reportCapturePressure(bool busy);
+    bool backlogged() const { return m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed); }
     bool acceptsNv12() const;
     void submitNv12(QByteArray pixels);
     bool submitGpuFrame(ID3D11Device* device, std::shared_ptr<ID3D11Texture2D> texture, QString* error);
@@ -111,6 +116,7 @@ public:
     bool audioActive() const;
     QString audioDeviceName() const;
     float microphoneLevel() const { return m_micLevel.exchange(0.0f); }
+    void setMicrophoneVolume(int percent) { m_microphoneVolume.store(percent, std::memory_order_relaxed); }
     bool microphoneActive() const;
     // Devices opened for this session, even if later disconnected.
     bool recordedMicrophone() const { return bool(m_microphoneCapture); }
@@ -159,8 +165,12 @@ private:
     std::thread m_thread;
     std::atomic<bool> m_running{false};
     std::atomic<uint64_t> m_freshFrames{0};
+    int m_busyStreak = 0; // Capture thread only.
+    std::atomic<int64_t> m_throttleUntil{0};
+    std::atomic<bool> m_idle{false};
     std::atomic<bool> m_audioActive{false};
     mutable std::atomic<float> m_micLevel{0.0f};
+    std::atomic<int> m_microphoneVolume{100};
     std::atomic<int64_t> m_videoOriginNs{-1};
     std::atomic<uint64_t> m_audioCallbacks{0};
 };

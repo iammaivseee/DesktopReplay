@@ -134,10 +134,15 @@ bool Application::initialize()
 #ifdef DR_HAS_ENCODING
     // stopRecording() joins this thread before the replay engine is replaced.
     m_capture.setFrameCallback([this](const CaptureFrame& frame) {
-        if (m_replay) m_pipeline.submit(*m_replay, frame, m_captureCursor);
+        if (!m_replay) return;
+        const auto before = m_pipeline.busy();
+        m_pipeline.submit(*m_replay, frame, m_captureCursor);
+        m_replay->reportCapturePressure(m_pipeline.busy() != before);
     });
     m_capture.setBeforeAcquire([this] {
-        if (m_replay) m_pipeline.beforeAcquire(*m_replay);
+        if (!m_replay) return;
+        m_capture.setFrameRateLimit(m_replay->captureFps());
+        m_pipeline.beforeAcquire(*m_replay);
     });
 
     m_exporter = new ReplayExporter(this);
@@ -280,6 +285,7 @@ bool Application::prepareEncoder(const MonitorInfo& monitor, QString* error)
     m_capture.setFrameRateLimit(settings.video.fps);
     ReplayEngineConfig config;
     config.captureVendorId = monitor.adapterVendorId;
+    config.codec = toString(settings.video.codec);
     config.size = settings.video.nativeResolution
         ? monitor.resolution : QSize(settings.video.width, settings.video.height);
     config.fps = settings.video.fps;
@@ -548,7 +554,7 @@ bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, 
     audio.mergeAudio = mergeAudio;
     audio.microphoneEnabled = microphoneEnabled;
     audio.microphoneDeviceId = m_audioInputIds.at(inputIndex);
-    audio.microphoneVolume = std::clamp(microphoneVolume, 0, 100);
+    audio.microphoneVolume = std::clamp(microphoneVolume, 0, kMaxMicrophoneVolume);
     audio.noiseSuppression = noiseSuppression;
     audio.echoCancellation = echoCancellation;
     audio.bitrateKbps = std::clamp(bitrateKbps, 64, 320);
@@ -572,11 +578,15 @@ bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, 
 
     const QString deviceLabel =
         audio.followDefaultDevice ? tr("system default") : audio.outputDeviceId;
-    DR_LOG_INFO("Audio settings updated: enabled={}, device='{}', volume={}, bitrate={} kbps",
-                enabled, deviceLabel.toStdString(), audio.systemVolume, audio.bitrateKbps);
+    DR_LOG_INFO("Audio settings updated: enabled={}, device='{}', volume={}, mic={}%, bitrate={} kbps",
+                enabled, deviceLabel.toStdString(), audio.systemVolume, audio.microphoneVolume, audio.bitrateKbps);
 
 #ifdef DR_HAS_ENCODING
-    const bool restartOk = !replayActive() || restartRecording();
+    auto volumeOnly = previous.audio;
+    volumeOnly.microphoneVolume = audio.microphoneVolume;
+    const bool needsRestart = audio != volumeOnly;
+    if (!needsRestart && m_replay) m_replay->setMicrophoneVolume(audio.microphoneVolume);
+    const bool restartOk = !needsRestart || !replayActive() || restartRecording();
     if (!restartOk) {
         m_settings.setSettings(previous);
         if (!m_settings.save()) DR_LOG_WARN("Could not restore audio settings");
@@ -913,8 +923,9 @@ bool Application::restartRecording()
     return true;
 }
 
-bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex)
+bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex, int codecIndex)
 {
+    if (codecIndex < 0 || codecIndex > 2 || (codecIndex != 0 && encoderIndex == 4)) return false;
     const QStringList monitorIds = videoMonitorIds();
     const int selectedMonitorIndex = monitorIds.indexOf(monitorId);
     if (selectedMonitorIndex < 0 || !canUseVideoResolution(resolutionIndex, selectedMonitorIndex)) {
@@ -925,6 +936,7 @@ bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex,
     AppSettings previous = m_settings.settings();
     AppSettings updated = previous;
     updated.video.monitorId = monitorId;
+    updated.video.codec = static_cast<VideoCodec>(codecIndex);
     updated.video.nativeResolution = resolutionIndex == 0;
     if (resolutionIndex == 1) { updated.video.width = 1280; updated.video.height = 720; }
     else if (resolutionIndex == 3) { updated.video.width = 2560; updated.video.height = 1440; }
@@ -939,6 +951,7 @@ bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex,
         && updated.video.rateControl == previous.video.rateControl
         && updated.video.fps == previous.video.fps
         && updated.video.bitrateMbps == previous.video.bitrateMbps
+        && updated.video.codec == previous.video.codec
         && updated.video.encoder == previous.video.encoder) {
         return true;
     }

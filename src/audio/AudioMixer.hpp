@@ -32,6 +32,7 @@ private:
         int64_t nextPts = 0;
         bool anchored = false;
         std::deque<Block> blocks;
+        std::vector<std::vector<float>> spare;
         size_t queued = 0;
     };
     int m_rate;

@@ -49,9 +49,8 @@ struct VideoEncoderConfig {
     std::function<void(const AVPacket&)> onPacket;
 };
 
-// H.264 encoder backed by FFmpeg. Input frames are BGRA images in system memory;
-// they are converted to NV12/YUV420P and either muxed into an MP4 file or
-// delivered packet-by-packet to a caller-supplied sink.
+// FFmpeg encoder for BGRA/NV12 host frames or D3D11 textures. Replay mode
+// sends timestamped packets to the ring without writing a temporary file.
 class VideoEncoder {
 public:
     ~VideoEncoder();
@@ -103,6 +102,8 @@ private:
     bool m_headerWritten = false;
     bool m_finished = false;
     int64_t m_framesWritten = 0;
+    int64_t m_nextKeyPts = 0;
+    void stampFrame(AVFrame* frame, int64_t pts);
 };
 
 }  // namespace dr

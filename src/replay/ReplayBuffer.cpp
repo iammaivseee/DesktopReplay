@@ -24,6 +24,23 @@ ReplayPacket::~ReplayPacket()
     }
 }
 
+void extendStillFrame(std::vector<ReplayPacketPtr>& snapshot, int64_t endPts, int fps)
+{
+    if (snapshot.empty() || fps <= 0) return;
+    const auto& original = snapshot.back();
+    const auto duration = std::min<int64_t>(endPts - original->packet->pts, fps / 2);
+    if (duration <= std::max<int64_t>(1, original->packet->duration)) return;
+    auto last = std::make_shared<ReplayPacket>();
+    last->packet = av_packet_clone(original->packet);
+    if (!last->packet) return;
+    last->packet->duration = duration;
+    last->keyframe = original->keyframe;
+    last->captureTimeNs = original->captureTimeNs;
+    last->sessionId = original->sessionId;
+    last->memoryBytes = original->memoryBytes;
+    snapshot.back() = std::move(last);
+}
+
 ReplayBuffer::ReplayBuffer(int timeBaseNum, int timeBaseDen, bool gopAligned)
     : m_timeBaseNum(timeBaseNum > 0 ? timeBaseNum : 1)
     , m_timeBaseDen(timeBaseDen > 0 ? timeBaseDen : 30)

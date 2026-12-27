@@ -2,6 +2,12 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Video codec</source><translation>Видеокодек</translation></message>
+        <message><source>HEVC and AV1 need hardware support. Lower the bitrate to use less memory.</source><translation>Для HEVC и AV1 нужна аппаратная поддержка. Чтобы уменьшить расход ОЗУ, снизьте битрейт.</translation></message>
+        <message><source>Could not start this codec. Try another encoder or H.264.</source><translation>Не удалось запустить кодек. Выберите другой кодировщик или H.264.</translation></message>
+        <message><source>Microphone volume</source><translation>Громкость микрофона</translation></message>
+        <message><source>Above 100% boosts your voice in recordings only.</source><translation>Выше 100% голос усиливается только в записи.</translation></message>
+        <message><source>Changing microphone volume keeps your replay history.</source><translation>При изменении громкости микрофона история буфера сохранится.</translation></message>
         <message><source>DesktopReplay %1 is available</source><translation>Доступна версия DesktopReplay %1</translation></message>
         <message><source>Version %1 is ready to install</source><translation>Версия %1 готова к установке</translation></message>
         <message><source>Checking GitHub for updates…</source><translation>Проверяем обновления на GitHub…</translation></message>

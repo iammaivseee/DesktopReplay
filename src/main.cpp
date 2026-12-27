@@ -94,6 +94,14 @@ int main(int argc, char* argv[])
     }
 
     auto* mainWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    if (mainWindow && trayAvailable) {
+        // A hidden window should not retain its Qt Quick scene and render targets.
+        mainWindow->setPersistentGraphics(false);
+        mainWindow->setPersistentSceneGraph(false);
+        QObject::connect(mainWindow, &QWindow::visibleChanged, mainWindow, [mainWindow](bool visible) {
+            if (!visible) mainWindow->releaseResources();
+        });
+    }
     QMenu trayMenu;
     const auto applyTrayTheme = [&]() {
         trayMenu.setStyleSheet(application.themeManager()->isDark()

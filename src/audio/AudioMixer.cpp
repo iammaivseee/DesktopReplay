@@ -50,14 +50,19 @@ bool AudioMixer::push(int source, const float* samples, int frames, int channels
     }
     const int capacity = swr_get_out_samples(input.resampler, frames);
     if (capacity <= 0) return false;
-    Block block{input.nextPts, std::vector<float>(static_cast<size_t>(capacity) * m_channels)};
+    Block block{input.nextPts, {}};
+    if (!input.spare.empty()) {
+        block.samples = std::move(input.spare.back());
+        input.spare.pop_back();
+    }
+    block.samples.resize(static_cast<size_t>(capacity) * m_channels);
     uint8_t* output = reinterpret_cast<uint8_t*>(block.samples.data());
     const uint8_t* data = reinterpret_cast<const uint8_t*>(samples);
     const int count = swr_convert(input.resampler, &output, capacity, &data, frames);
     if (count < 0) return false;
     block.samples.resize(static_cast<size_t>(count) * m_channels);
     input.nextPts += count;
-    for (float& sample : block.samples) sample *= gain;
+    if (gain != 1.0f) for (float& sample : block.samples) sample *= gain;
     if (input.nextPts > m_readUntil && count > 0) {
         input.queued += block.samples.size();
         input.blocks.push_back(std::move(block));
@@ -102,6 +107,9 @@ void AudioMixer::readSeparate(int64_t startPts, int frames, Tracks& output)
         while (!input.blocks.empty() && input.blocks.front().pts
                + static_cast<int64_t>(input.blocks.front().samples.size() / m_channels) <= end) {
             input.queued -= input.blocks.front().samples.size();
+            // Recycle normal WASAPI blocks only, never hold on to a large discontinuity.
+            if (input.spare.size() < 16 && input.blocks.front().samples.capacity() <= 8192)
+                input.spare.emplace_back(std::move(input.blocks.front().samples));
             input.blocks.pop_front();
         }
     }

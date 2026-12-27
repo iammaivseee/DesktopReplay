@@ -1,5 +1,6 @@
 #include "replay/ReplayEngine.hpp"
 #include "audio/VoiceProcessor.hpp"
+#include "audio/MicrophoneGain.hpp"
 
 #include "audio/WasapiLoopback.hpp"
 #include "audio/AudioMixer.hpp"
@@ -50,6 +51,10 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
     }
 
     m_config = config;
+    m_idle = false;
+    m_throttleUntil = 0;
+    m_busyStreak = 0;
+    setMicrophoneVolume(config.microphoneVolume);
     m_freshFrames.store(0, std::memory_order_relaxed);
     m_micLevel.store(0.0f, std::memory_order_relaxed);
     m_microphoneDeviceName.clear();
@@ -110,16 +115,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
                     if (origin < 0) return;
                     const int64_t pts = static_cast<int64_t>(
                         static_cast<double>(captureTimeNs - origin) * m_config.audioSampleRate / 1e9);
-                    const float gain = std::clamp((microphone ? m_config.microphoneVolume
-                                                            : m_config.audioVolume) / 100.0f, 0.0f, 1.0f);
-                    if (microphone) {
-                        float peak = 0.0f;
-                        for (int i = 0; i < frames * channels; ++i)
-                            if (std::isfinite(samples[i])) peak = std::max(peak, std::abs(samples[i]) * gain);
-                        peak = std::min(peak, 1.0f);
-                        float previous = m_micLevel.load(std::memory_order_relaxed);
-                        while (peak > previous && !m_micLevel.compare_exchange_weak(previous, peak, std::memory_order_relaxed)) {}
-                    }
+                    const float gain = microphone ? 1.0f : std::clamp(m_config.audioVolume, 0, 100) / 100.0f;
                     if (!m_audioMixer->push(microphone ? 1 : 0, samples, frames, channels, rate, pts, gain))
                         DR_LOG_WARN("Could not resample audio input");
                 };
@@ -239,20 +235,49 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
     c.size=m_config.size; c.fps=m_config.fps; c.bitrateKbps=m_config.bitrateKbps;
     c.maxBitrateKbps=m_config.maxBitrateKbps; c.quality=m_config.quality;
     c.rateControl=m_config.rateControl; c.gopSeconds=m_config.gopSeconds;
-    c.preferredEncoder=m_config.encoderForCapture(); c.d3dDevice=device;
+    c.preferredEncoder = device ? m_encoderName : m_config.encoderForCapture();
+    if (!device && m_config.codec != "h264") {
+        if (c.preferredEncoder.isEmpty()) c.preferredEncoder = QStringLiteral("h264_nvenc");
+        if (c.preferredEncoder == "libx264") {
+            if (error) *error = QStringLiteral("HEVC and AV1 require a hardware encoder");
+            return {};
+        }
+        c.preferredEncoder.replace(0, 4, m_config.codec);
+    }
+    c.d3dDevice = device;
     c.onPacket = [this](const AVPacket& packet) {
         if (!m_buffer) return;
         m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
         m_buffer->trimWithAudio(m_config.bufferSeconds, m_config.memoryLimitBytes,
                                 m_audioBuffer.get(), m_systemOnlyBuffer.get());
     };
-    return VideoEncoder::create(c, error);
+    auto encoder = VideoEncoder::create(c, error);
+    if (!encoder && !device && m_config.preferredEncoder.isEmpty() && m_config.codec != "h264") {
+        // Auto may need another GPU for AV1 even if the display adapter supports H.264.
+        const auto first = c.preferredEncoder;
+        for (const auto* suffix : {"_nvenc", "_qsv", "_amf"}) {
+            c.preferredEncoder = m_config.codec + QString::fromLatin1(suffix);
+            if (c.preferredEncoder == first) continue;
+            encoder = VideoEncoder::create(c, error);
+            if (encoder) break;
+        }
+    }
+    return encoder;
+}
+
+void ReplayEngine::reportCapturePressure(bool busy)
+{
+    if (!busy) { m_busyStreak = 0; return; }
+    if (++m_busyStreak >= 3) {
+        m_throttleUntil.store(m_clock.nsecsElapsed() + 1500000000LL, std::memory_order_relaxed);
+        m_busyStreak = 0;
+    }
 }
 
 bool ReplayEngine::gpuCandidate() const
 {
     std::lock_guard lock(m_mutex);
-    return m_running.load(std::memory_order_relaxed) && (m_gpuActive || (!m_gpuAttempted && m_encoderName == QStringLiteral("h264_nvenc")));
+    return m_running.load(std::memory_order_relaxed) && (m_gpuActive || (!m_gpuAttempted && (m_encoderName.endsWith("_nvenc") || m_encoderName.endsWith("_qsv"))));
 }
 
 bool ReplayEngine::acceptsNv12() const
@@ -285,7 +310,7 @@ bool ReplayEngine::submitGpuFrame(ID3D11Device* device, std::shared_ptr<ID3D11Te
         m_streamInfo = m_encoder->streamInfo();
         m_gpuDevice = device;
         m_gpuActive = true;
-        DR_LOG_INFO("Replay GPU path enabled: D3D11 -> NVENC");
+        DR_LOG_INFO("Replay GPU path enabled: D3D11 -> {}", m_encoderName.toStdString());
     }
     if (!m_gpuActive || m_gpuDevice.Get() != device) return false;
     m_latestGpu = std::move(texture);
@@ -343,6 +368,11 @@ void ReplayEngine::audioLoop()
             while (nextPts + block <= horizon && !m_audioStop.load(std::memory_order_relaxed)) {
                 m_audioMixer->readSeparate(nextPts, block, tracks);
                 voice.process(tracks[0], tracks[1]);
+                if (m_microphoneCapture) {
+                    const float peak = applyMicrophoneVolume(tracks[1], m_microphoneVolume.load(std::memory_order_relaxed));
+                    float previous = m_micLevel.load(std::memory_order_relaxed);
+                    while (peak > previous && !m_micLevel.compare_exchange_weak(previous, peak, std::memory_order_relaxed)) {}
+                }
                 QString error;
                 // Keep a system-only version for selective exports before mixing.
                 if (m_systemOnlyEncoder && !m_systemOnlyEncoder->encode(tracks[0].data(), block, m_config.audioChannels,
@@ -384,10 +414,14 @@ void ReplayEngine::workerLoop()
     std::shared_ptr<ID3D11Texture2D> currentGpu;
     QByteArray nv12;
     int64_t frameIndex = 0;
+    int64_t lastFresh = 0;
+    int slowFrames = 0;
+    const int fps = m_config.fps;
     QString error;
     while (true) {
         bool switchToCpu = false;
         bool fresh = false;
+        bool idle = false;
         {
             std::unique_lock lock(m_mutex);
             if (m_stopRequested) break;
@@ -399,17 +433,21 @@ void ReplayEngine::workerLoop()
                 // Wake on a fresh frame, allowing half a frame for capture jitter.
                 // A fixed timeout alone can repeatedly miss a frame by a few
                 // microseconds and then overwrite it before the next deadline.
-                const auto center = m_videoOriginNs.load(std::memory_order_relaxed)
-                    + frameIndex * 1000000000LL / m_config.fps;
-                const auto half = 500000000LL / m_config.fps;
-                const auto remaining = center + half - m_clock.nsecsElapsed();
+                idle = frameIndex - lastFresh > fps / 4;
+                const int stride = backlogged() && fps >= 30 ? 2 : 1;
+                const int64_t earliest = frameIndex + stride - 1;
+                const int64_t target = idle ? frameIndex + std::max(1, fps / 10) - 1 : earliest;
+                const auto origin = m_videoOriginNs.load(std::memory_order_relaxed);
+                const auto half = 500000000LL / fps;
+                const auto remaining = origin + target * 1000000000LL / fps + half - m_clock.nsecsElapsed();
                 if (!m_hasFrame && remaining > 0) {
                     m_cv.wait_for(lock, std::chrono::nanoseconds(remaining),
                                   [this] { return m_stopRequested || m_hasFrame; });
                 }
-                const auto early = center - half - m_clock.nsecsElapsed();
+                const auto early = origin + earliest * 1000000000LL / fps - half - m_clock.nsecsElapsed();
                 if (!m_stopRequested && early > 0)
                     m_cv.wait_for(lock, std::chrono::nanoseconds(early), [this] { return m_stopRequested; });
+                frameIndex = m_hasFrame ? earliest : target;
                 if (m_stopRequested) break;
             }
             if (m_hasFrame) {
@@ -440,7 +478,10 @@ void ReplayEngine::workerLoop()
         const auto elapsed = m_clock.nsecsElapsed() - m_videoOriginNs.load(std::memory_order_relaxed);
         const int64_t due = elapsed / 1000000000 * m_config.fps
             + (elapsed % 1000000000) * m_config.fps / 1000000000;
-        if (due > frameIndex + 1) frameIndex = due;
+        if (due > frameIndex + 1 || (idle && fresh && due > frameIndex)) frameIndex = due;
+        if (fresh) lastFresh = frameIndex;
+        m_idle.store(idle && !fresh, std::memory_order_relaxed);
+        const auto started = m_clock.nsecsElapsed();
         bool ok;
         if (currentGpu) ok = m_encoder->encodeTexture(currentGpu, frameIndex, &error);
         else if (!fresh) ok = m_encoder->repeatFrame(frameIndex, &error);
@@ -452,6 +493,14 @@ void ReplayEngine::workerLoop()
             { std::lock_guard lock(m_mutex); m_lastError = error; }
             DR_LOG_ERROR("Replay encoding failed: {}", error.toStdString()); break;
         }
+        // A single slow keyframe should not throttle the entire session.
+        const auto finished = m_clock.nsecsElapsed();
+        if (fresh && finished - started > 1000000000LL / fps) {
+            if (++slowFrames >= 3) {
+                m_throttleUntil.store(finished + 1500000000LL, std::memory_order_relaxed);
+                slowFrames = 0;
+            }
+        } else slowFrames = 0;
         if (fresh) m_freshFrames.fetch_add(1, std::memory_order_relaxed);
         ++frameIndex;
     }
@@ -521,6 +570,14 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
             *error = QStringLiteral("The replay buffer does not contain a decodable snapshot");
         }
         return false;
+    }
+
+    // Encoders can hold several frames. During stillness extend only the
+    // snapshot's last image to the current media clock, never the live ring.
+    const auto origin = m_videoOriginNs.load(std::memory_order_relaxed);
+    if (origin >= 0 && m_idle.load(std::memory_order_relaxed)) {
+        const auto nowPts = (m_clock.nsecsElapsed() - origin) * m_config.fps / 1000000000LL;
+        extendStillFrame(snapshot, nowPts, m_config.fps);
     }
 
     if (streamInfo != nullptr) {

@@ -34,6 +34,9 @@ int main(int argc, char** argv) {
     config.size = app.arguments().contains("--720p") ? QSize(1280,720) : QSize(1920,1080);
     config.fps = app.arguments().contains("--30fps") ? 30 : 60;
     config.bitrateKbps = 10000;
+    if (app.arguments().contains("--hevc")) config.codec = "hevc";
+    if (app.arguments().contains("--av1")) config.codec = "av1";
+    const bool resume = app.arguments().contains("--resume");
     const bool automatic = app.arguments().contains("--auto");
     const bool qsv = app.arguments().contains("--qsv");
     config.preferredEncoder = automatic ? QString() : qsv ? QStringLiteral("h264_qsv")
@@ -49,8 +52,12 @@ int main(int argc, char** argv) {
         // Exercise the real primary monitor without persisting any screen content.
         dr::CaptureManager capture;
         capture.setFrameRateLimit(config.fps);
-        capture.setBeforeAcquire([&] { pipeline.beforeAcquire(engine); });
-        capture.setFrameCallback([&](const dr::CaptureFrame& f) { pipeline.submit(engine, f, true); });
+        capture.setBeforeAcquire([&] { capture.setFrameRateLimit(engine.captureFps()); pipeline.beforeAcquire(engine); });
+        capture.setFrameCallback([&](const dr::CaptureFrame& f) {
+            const auto before = pipeline.busy();
+            pipeline.submit(engine, f, true);
+            engine.reportCapturePressure(pipeline.busy() != before);
+        });
         const auto start = [&] {
             return capture.start({}, &error, [&](const dr::MonitorInfo& monitor, QString* reason) {
                 config.captureVendorId = monitor.adapterVendorId;
@@ -86,7 +93,7 @@ int main(int argc, char** argv) {
     }
     if (!engine.start(config,&error)) { std::printf("Start failed: %s\n",qPrintable(error)); return 6; }
     std::printf("Encoder=%s\n", qPrintable(engine.encoderName()));
-    if (qsv && engine.encoderName() != QStringLiteral("h264_qsv")) return 14;
+    if (qsv && !engine.encoderName().endsWith("_qsv")) return 14;
     ComPtr<IDXGIFactory1> factory; if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return 1;
     ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
     for (UINT i=0;;++i) {
@@ -144,13 +151,12 @@ int main(int argc, char** argv) {
     const auto start = Clock::now();
     const double cpuStart = cpuSeconds();
     const auto initial = engine.stats();
-    const auto firstPts = initial.lastPts;
     const auto initialFresh = engine.freshFrames();
     dr::FramePacer pacer;
     for (int i = 1; i <= config.fps * duration; ++i) {
         pacer.waitUntil(start + std::chrono::nanoseconds(i * 1000000000LL / config.fps));
         auto before = Clock::now();
-        if (!idle && !submit(i)) { std::printf("Submit failed: %s\n",qPrintable(error)); return 7; }
+        if (!idle && (!resume || i > config.fps * 3) && !submit(i)) { std::printf("Submit failed: %s\n",qPrintable(error)); return 7; }
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now()-before).count());
         if (stress && i % (config.fps * 4) == 0) {
             const auto stats = engine.stats();
@@ -163,21 +169,27 @@ int main(int argc, char** argv) {
     const double elapsed = std::chrono::duration<double>(Clock::now()-start).count();
     const double cpu = cpuSeconds() - cpuStart;
     std::sort(times.begin(),times.end());
-    std::printf("BENCH hybrid=%d legacy=%d idle=%d elapsed=%.3f cpuSeconds=%.3f cpuPct=%.2f submitP95ms=%.3f mediaFps=%.2f\n",
-        hybrid,legacy,idle,elapsed,cpu,100*cpu/elapsed/GetActiveProcessorCount(ALL_PROCESSOR_GROUPS),
-        times[times.size()*95/100],(engine.stats().lastPts-firstPts)/elapsed);
     const auto finalStats = engine.stats();
+    const auto packets = finalStats.packetCount + finalStats.evictedPackets
+        - initial.packetCount - initial.evictedPackets;
+    std::printf("BENCH hybrid=%d legacy=%d idle=%d elapsed=%.3f cpuSeconds=%.3f cpuPct=%.2f submitP95ms=%.3f encodedFps=%.2f\n",
+        hybrid,legacy,idle,elapsed,cpu,100*cpu/elapsed/GetActiveProcessorCount(ALL_PROCESSOR_GROUPS),
+        times[times.size()*95/100],packets/elapsed);
     std::printf("Fresh input frames encoded=%llu\n", engine.freshFrames() - initialFresh);
-    std::printf("Encoded packets=%zu\n", finalStats.packetCount + finalStats.evictedPackets
-        - initial.packetCount - initial.evictedPackets);
+    std::printf("Encoded packets=%zu\n", packets);
     if (stress && (!finalStats.evictedPackets || finalStats.durationSeconds < 2.0
                    || finalStats.durationSeconds > config.bufferSeconds
                    || finalStats.memoryBytes > config.memoryLimitBytes)) return 17;
-    if (!hybrid && engine.encoderName() == QStringLiteral("h264_nvenc")) {
+    if (!hybrid && engine.encoderName().endsWith("_nvenc")) {
         std::printf("Direct D3D11=%d, busy=%llu\n", engine.gpuCandidate(), pipeline.busy());
         if (!engine.gpuCandidate()) return 15;
     }
-    if (hybrid && !legacy) {
+    if (idle && (packets > 12u * duration
+                 || finalStats.durationSeconds < duration - 0.6)) return 19;
+    if (resume && engine.freshFrames() - initialFresh < config.fps * 2.8) return 20;
+    if (hybrid && !legacy && engine.encoderName().endsWith("_qsv") && engine.gpuCandidate()) {
+        std::printf("Direct QSV=1, busy=%llu\n", pipeline.busy());
+    } else if (hybrid && !legacy) {
         std::printf("Delivered=%llu busy=%llu\n", pipeline.converted(), pipeline.busy());
         if (!pipeline.converted()) return 12;
     }
