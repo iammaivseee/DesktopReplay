@@ -165,6 +165,45 @@ TEST(AppSettingsTest, DefaultsMatchSpecification)
     EXPECT_FALSE(settings.notifications.showFilename);
 }
 
+TEST(AppSettingsTest, UpgradeFrom100PreservesRecordingPreferencesAcrossRestart)
+{
+    // Schema and string values from v1.0.0. Use a disposable profile only.
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString path = tmp.filePath("settings.json");
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    const QByteArray legacy = R"({
+        "schemaVersion": 2,
+        "general": {"language":"russian"},
+        "storage": {"outputDirectory":"D:/Clips/Gameplay"},
+        "selectiveSave": {"presetsSeconds":[15,30,90,120,300]},
+        "hotkeys": {"instantSave":"Ctrl+F8","selectiveSave":"Ctrl+F9"},
+        "audio": {"outputDeviceId":"pinned-output","followDefaultDevice":false,
+                  "microphoneEnabled":true,"microphoneDeviceId":"pinned-mic",
+                  "microphoneVolume":155,"mergeAudio":false}
+    })";
+    ASSERT_EQ(file.write(legacy),legacy.size());
+    file.close();
+    for (int launch=0; launch<2; ++launch) {
+        SettingsManager manager(path);
+        ASSERT_TRUE(manager.load());
+        const auto& config = manager.settings();
+        EXPECT_EQ(config.general.language,Language::Russian);
+        EXPECT_EQ(config.storage.outputDirectory,"D:/Clips/Gameplay");
+        EXPECT_EQ(config.selectiveSave.presetsSeconds,(QList<int>{15,30,90,120,300}));
+        EXPECT_EQ(config.hotkeys.instantSave,"Ctrl+F8");
+        EXPECT_EQ(config.hotkeys.selectiveSave,"Ctrl+F9");
+        EXPECT_FALSE(config.audio.followDefaultDevice);
+        EXPECT_EQ(config.audio.outputDeviceId,"pinned-output");
+        EXPECT_TRUE(config.audio.microphoneEnabled);
+        EXPECT_EQ(config.audio.microphoneDeviceId,"pinned-mic");
+        EXPECT_EQ(config.audio.microphoneVolume,155);
+        EXPECT_FALSE(config.audio.mergeAudio);
+        ASSERT_TRUE(manager.save());
+    }
+}
+
 TEST(AppSettingsTest, JsonRoundTripPreservesValues)
 {
     AppSettings origin = defaultSettings();

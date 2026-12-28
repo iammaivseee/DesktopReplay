@@ -140,7 +140,7 @@ TrimResult trimReplay(const QString& input, const QString& output, qint64 fromMs
             if (allowance < packet->size) {
                 avio_flush(io);
                 const auto budget = available();
-                if (budget <= packet->size + qint64(bufSize)) return {};
+                if (budget <= packet->size + qint64(bufSize)) return {false, 0, true};
                 allowance = std::min<qint64>(budget - bufSize, 8 * 1024 * 1024);
             }
             allowance -= packet->size;
@@ -151,7 +151,7 @@ TrimResult trimReplay(const QString& input, const QString& output, qint64 fromMs
     avio_flush(io);
     if (io->error < 0 || !file.flush()) return {};
     file.close();
-    if (reserve && !available()) return {};
+    if (reserve && !available()) return {false, 0, true};
     if (cancel.stop_requested() || !file.rename(output)) return {};
     file.setAutoRemove(false);
     return {true, (anchor - origin) / 1000};

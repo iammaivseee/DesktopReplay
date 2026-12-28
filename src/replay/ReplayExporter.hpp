@@ -36,7 +36,7 @@ struct ReplayExportJob {
 };
 
 // Serialises exports on a background thread so capture and the UI keep
-// running. Files are written to "<final>.part" and renamed only after the
+// running. Files are staged in a private directory and renamed only after the
 // container trailer is complete.
 class ReplayExporter : public QObject {
     Q_OBJECT
@@ -69,6 +69,7 @@ private:
     std::deque<ReplayExportJob> m_queue;
     quint64 m_nextId = 1;
     bool m_shutdown = false;
+    bool m_writing = false;
 
     std::thread m_thread;
 };

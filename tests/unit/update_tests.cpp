@@ -2,11 +2,9 @@
 #include "app/UpdateChecker.hpp"
 #include <QCoreApplication>
 #include <QEventLoop>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QNetworkReply>
-#include <cstring>
+#include "../UpdateFixture.hpp"
+#include <QDir>
+#include <QElapsedTimer>
 
 namespace {
 void ensureEventLoop()
@@ -17,67 +15,17 @@ void ensureEventLoop()
     static QCoreApplication app(argc, argv);
 }
 
-class Reply final : public QNetworkReply {
-public:
-    Reply(const QNetworkRequest& r, QObject* parent) : QNetworkReply(parent)
-    {
-        setRequest(r);
-        setUrl(r.url());
-        open(ReadOnly | Unbuffered);
-    }
-    void send(const QByteArray& bytes) { data += bytes; emit readyRead(); }
-    void finish() { setFinished(true); emit finished(); }
-    void disconnectHost() {
-        setError(RemoteHostClosedError, "connection closed");
-        finish();
-    }
-    void abort() override {
-        if (isFinished()) return;
-        setError(OperationCanceledError, "aborted");
-        finish();
-    }
-    qint64 bytesAvailable() const override { return data.size() + QNetworkReply::bytesAvailable(); }
-    qint64 readData(char* dest, qint64 max) override
-    {
-        const auto count = qMin(max, qint64(data.size()));
-        std::memcpy(dest, data.constData(), count);
-        data.remove(0, count);
-        return count;
-    }
-private:
-    QByteArray data;
-};
-
-class Network final : public QNetworkAccessManager {
-public:
-    Reply* last = nullptr;
-    int requests = 0;
-    QNetworkReply* createRequest(Operation, const QNetworkRequest& r, QIODevice*) override
-    {
-        ++requests;
-        return last = new Reply(r, this);
-    }
-};
-
-QByteArray release(QString version, QString digest = {}, QString host = "github.com")
-{
-    const auto name = QStringLiteral("DesktopReplay-Setup-%1.exe").arg(version);
-    const auto url = QStringLiteral("https://%1/iammaivseee/DesktopReplay/releases/download/v%2/%3")
-        .arg(host, version, name);
-    QJsonObject asset{{"name", name}, {"browser_download_url", url}, {"size", 4}, {"digest", digest}};
-    return QJsonDocument(QJsonObject{{"tag_name", "v" + version}, {"assets", QJsonArray{asset}}}).toJson();
-}
-
-QString hash()
-{
-    return "sha256:" + QString::fromLatin1(QCryptographicHash::hash("test", QCryptographicHash::Sha256).toHex());
-}
+using namespace updateFixture;
 
 class UpdateTest : public testing::Test {
 protected:
     static void SetUpTestSuite() { ensureEventLoop(); }
     Network network;
-    dr::UpdateChecker updater{network, "0.4.0"};
+    QTemporaryDir root;
+    dr::UpdateChecker updater{network, "0.4.0", root.path()};
+    QStringList downloads() const {
+        return QDir(root.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    }
     void check(const QByteArray& body) {
         updater.check();
         network.last->send(body);
@@ -134,6 +82,7 @@ TEST_F(UpdateTest, ReportsProgressAllowsCancelAndVerifiesWithoutInstalling)
     network.last->send("te");
     EXPECT_EQ(updater.received(), 2);
     updater.cancel();
+    EXPECT_TRUE(downloads().isEmpty());
     EXPECT_EQ(updater.state(), "available");
     EXPECT_EQ(updater.received(), 0);
     updater.download();
@@ -179,7 +128,87 @@ TEST_F(UpdateTest, RejectsOversizeTruncatedOrTamperedInstaller)
         QCoreApplication::processEvents();
         EXPECT_EQ(updater.state(), "downloadFailed");
         EXPECT_EQ(updater.error(), "integrity");
+        EXPECT_TRUE(downloads().isEmpty());
     }
+}
+
+TEST_F(UpdateTest, RejectsChangedInstallerAtConfirmationAndCleansUp)
+{
+    check(release("1.5.2", hash()));
+    updater.download();
+    network.last->send("test");
+    network.last->finish();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(updater.state(),"ready");
+    ASSERT_EQ(downloads().size(),1);
+    QFile file(root.filePath(downloads().first()+"/DesktopReplay-Setup.exe"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::ExistingOnly));
+    ASSERT_EQ(file.write("oops"),4);
+    file.close();
+    updater.install();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(updater.state(),"downloadFailed");
+    EXPECT_EQ(updater.error(),"integrity");
+    EXPECT_TRUE(downloads().isEmpty());
+}
+
+TEST_F(UpdateTest, DefersInstallationWhenWorkStartsDuringReverification)
+{
+    check(release("1.5.2", hash()));
+    updater.download();
+    network.last->send("test");
+    network.last->finish();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(updater.state(),"ready");
+    updater.setInstallBlocked(true);
+    updater.install();
+    EXPECT_EQ(updater.state(),"ready");
+    updater.setInstallBlocked(false);
+    updater.install();
+    ASSERT_EQ(updater.state(),"verifying");
+    updater.setInstallBlocked(true);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(updater.state(),"ready");
+    updater.setInstallBlocked(false);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(updater.state(),"ready");
+    EXPECT_EQ(downloads().size(),1);
+}
+
+TEST_F(UpdateTest, PackagedInstallerFromLocalFixture)
+{
+    const auto path = qEnvironmentVariable("DR_LOCAL_INSTALLER");
+    if (path.isEmpty()) GTEST_SKIP() << "Provide a local build to test package transfer";
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    ASSERT_TRUE(digest.addData(&file));
+    const auto sha = "sha256:"+QString::fromLatin1(digest.result().toHex());
+    for (const auto& installed : {"1.0.0","1.5.0","1.5.1"}) {
+        ASSERT_TRUE(file.seek(0));
+        dr::UpdateChecker client(network, installed, root.path());
+        client.check();
+        network.last->send(release(DR_APP_VERSION, sha, "github.com", file.size()));
+        network.last->finish();
+        ASSERT_TRUE(client.canDownload());
+        client.download();
+        while (!file.atEnd()) {
+            const auto part = file.read(256*1024);
+            ASSERT_FALSE(part.isEmpty());
+            network.last->send(part);
+            ASSERT_EQ(client.received(),file.pos());
+        }
+        network.last->finish();
+        QElapsedTimer clock;
+        clock.start();
+        while (client.state()=="verifying" && clock.elapsed()<10000)
+            QCoreApplication::processEvents();
+        ASSERT_EQ(client.state(),"ready");
+        ASSERT_EQ(downloads().size(),1);
+        std::printf("Simulated %s -> %s: %lld bytes, verified in %lld ms; no launch\n",
+                    installed,DR_APP_VERSION,file.size(),clock.elapsed());
+    }
+    EXPECT_TRUE(downloads().isEmpty());
 }
 
 // Explicit opt-in only. Fetches the public release into a temporary directory.

@@ -31,5 +31,6 @@ foreach ($dir in @('generic','iconengines','imageformats','multimedia','networki
 $crt = Get-ChildItem 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT' -Directory | Sort-Object FullName -Descending | Select-Object -First 1
 if (!$crt) { throw 'MSVC x64 runtime files not found.' }
 Copy-Item (Join-Path $crt.FullName '*.dll') $stage
+& (Join-Path $PSScriptRoot 'verify-package.ps1') -StageDir $stage
 & $iscc "/DStageDir=$stage" $scriptPath
 if ($LASTEXITCODE -ne 0) { throw "Installer build failed: $LASTEXITCODE" }

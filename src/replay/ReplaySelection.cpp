@@ -32,6 +32,7 @@ ReplayExportJob selectFrozenReplay(const ReplayExportJob& snapshot, double secon
     result.audioInfo = snapshot.audioInfo;
     result.audioStartPts = snapshot.audioStartPts;
     result.outputDirectory = snapshot.outputDirectory;
+    result.reservedBytes = snapshot.reservedBytes;
     result.fileNameBase = snapshot.fileNameBase;
     result.extension = snapshot.extension;
     result.formatName = snapshot.formatName;

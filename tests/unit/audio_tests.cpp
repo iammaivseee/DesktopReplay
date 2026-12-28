@@ -192,7 +192,9 @@ static void verifyAudioEnd(bool adaptive)
         EXPECT_FALSE(dr::trimReplay(src, src, 0, 500).saved);
         const auto unused = directory.filePath("unused." + ext);
         EXPECT_FALSE(dr::trimReplay(src, unused, 2000, 500).saved);
-        EXPECT_FALSE(dr::trimReplay(src, unused, 0, 1700, {}, {}, std::numeric_limits<quint64>::max()).saved);
+        const auto full = dr::trimReplay(src, unused, 0, 1700, {}, {}, std::numeric_limits<quint64>::max());
+        EXPECT_FALSE(full.saved);
+        EXPECT_TRUE(full.outOfSpace);
         EXPECT_FALSE(QFileInfo::exists(unused));
         std::stop_source stop;
         EXPECT_FALSE(dr::trimReplay(src, unused, 0, 1700, stop.get_token(), [&](int) { stop.request_stop(); }).saved);

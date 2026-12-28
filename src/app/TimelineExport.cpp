@@ -95,6 +95,13 @@ QStringList Timeline::arguments(bool preview, bool mix, bool mkv, int solo) cons
     return args;
 }
 
+Timeline::Timeline(SpaceProbe probe) : m_freeBytes(std::move(probe))
+{
+    if (!m_freeBytes) m_freeBytes = [](const QString& path) {
+        return QStorageInfo(path).bytesAvailable();
+    };
+}
+
 double Timeline::estimate() const
 {
     return m_duration ? m_file.size() / 1048576. * length() / m_duration : 0.;
@@ -107,6 +114,7 @@ void Timeline::stopJob()
     job->kill();
     job->waitForFinished(3000);
     job->deleteLater();
+    m_temp.reset();
     m_progress = -1;
     emit progressChanged();
 }
@@ -115,7 +123,6 @@ void Timeline::cancel()
 {
     if (!m_job) return;
     stopJob();
-    m_temp.reset();
 }
 
 bool Timeline::render(bool preview, bool mix, bool mkv, int solo)
@@ -123,14 +130,18 @@ bool Timeline::render(bool preview, bool mix, bool mkv, int solo)
     if (m_job || !current() || !valid(state()) || solo < -1 || solo >= m_count
         || (!preview && solo != -1)) return false;
     const auto folder = m_file.absolutePath();
-    const QStorageInfo disk(folder);
-    const auto free = disk.bytesAvailable();
-    if (free >= 0 && quint64(free) <= m_reserve + quint64(estimate()*1048576)) {
-        emit rendered({}, preview, tr("Not enough free space for this export."));
+    const auto free = m_freeBytes(folder);
+    if (free >= 0 && (quint64(free) <= m_reserve ||
+                      quint64(free) - m_reserve <= quint64(estimate()*1048576))) {
+        emit rendered({}, preview, tr("Not enough space for export and the disk reserve. Free up space and try again."));
         return false;
     }
     m_temp = std::make_unique<QTemporaryDir>(folder + "/.dr-edit-XXXXXX");
-    if (!m_temp->isValid()) return false;
+    if (!m_temp->isValid()) {
+        m_temp.reset();
+        emit rendered({}, preview, tr("Cannot create a temporary file. Check folder permissions and free space."));
+        return false;
+    }
     const auto part = m_temp->filePath("render.part");
     const auto base = m_file.completeBaseName().left(128) + "_edit_"
         + QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss_zzz");
@@ -139,17 +150,28 @@ bool Timeline::render(bool preview, bool mix, bool mkv, int solo)
     auto* p = m_job = mediaTool(this);
     m_progress = 0;
     emit progressChanged();
-    auto done = [this,p,part,out,preview](bool ok) {
+    auto done = [this,p,part,out,preview,folder](bool ok) {
         if (p != m_job) return;
         m_job = nullptr;
         p->deleteLater();
-        const bool success = ok && current() && QFileInfo(part).size() > 0
-            && !QFileInfo::exists(out) && QFile::rename(part,out);
+        // A short render can finish before the first timer tick.
+        const auto remaining = m_freeBytes(folder);
+        const bool exhausted = p->property("reserveReached").toBool()
+            || (remaining >= 0 && quint64(remaining) <= m_reserve);
+        QString error;
+        if (exhausted)
+            error = tr("Not enough space for export and the disk reserve. Free up space and try again.");
+        else if (!current())
+            error = tr("The source changed. Reopen the recording before exporting.");
+        else if (!ok || QFileInfo(part).size() <= 0)
+            error = tr("Cannot export the recording. Check disk space and the source file.");
+        else if (QFileInfo::exists(out) || !QFile::rename(part,out))
+            error = tr("Cannot save the copy. Check folder permissions and try again.");
+        const bool success = error.isEmpty();
         if (!preview || !success) m_temp.reset();
         m_progress = -1;
         emit progressChanged();
-        emit rendered(success ? QUrl::fromLocalFile(out) : QUrl(), preview,
-            success ? QString() : tr("Cannot export the recording. Check disk space and the source file."));
+        emit rendered(success ? QUrl::fromLocalFile(out) : QUrl(), preview, error);
     };
     connect(p,&QProcess::finished,this,[done](int code,QProcess::ExitStatus exit) {
         done(code == 0 && exit == QProcess::NormalExit);
@@ -170,8 +192,11 @@ bool Timeline::render(bool preview, bool mix, bool mkv, int solo)
     auto* guard = new QTimer(p);
     connect(guard,&QTimer::timeout,this,[this,p,folder] {
         if (p != m_job) return;
-        const auto bytes = QStorageInfo(folder).bytesAvailable();
-        if (bytes >= 0 && quint64(bytes) <= m_reserve) p->kill();
+        const auto bytes = m_freeBytes(folder);
+        if (bytes >= 0 && quint64(bytes) <= m_reserve) {
+            p->setProperty("reserveReached",true);
+            p->kill();
+        }
     });
     guard->start(1000);
     p->setArguments(arguments(preview,mix,mkv,solo) << part);

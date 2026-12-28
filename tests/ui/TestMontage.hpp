@@ -1,6 +1,8 @@
 #pragma once
 #include "app/Timeline.hpp"
 #include <QTemporaryDir>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QThread>
 #include <QElapsedTimer>
 
@@ -24,6 +26,60 @@ inline int montage(bool stress)
                   "-map","0:v","-map","1:a","-map","2:a","-c:v","libx264","-preset","ultrafast",
                   "-threads:v","3","-g","60","-c:a","aac",src});
     if (QFileInfo(src).size() < 10240) return 2;
+    if (!stress) {
+        const auto fingerprint = [&] {
+            QFile f(src);
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            return f.open(QIODevice::ReadOnly) && hash.addData(&f) ? hash.result() : QByteArray();
+        };
+        const auto sourceHash = fingerprint();
+        const auto clean = [&] {
+            const QDir folder(tmp.path());
+            return folder.entryList(QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden)==QStringList{"original.mp4"}
+                && !sourceHash.isEmpty() && sourceHash==fingerprint();
+        };
+        qint64 free = 0;
+        dr::Timeline test([&](const QString&) { return free; });
+        if (!test.open(src,24000,2,1024)) return 20;
+        QString error, published;
+        QObject::connect(&test,&dr::Timeline::rendered,[&](QUrl url,bool,QString reason) {
+            published = url.toLocalFile();
+            error = reason;
+        });
+        if (test.render(false,false,false,-1) || error.isEmpty() || !clean()) return 21;
+        const auto noSpace = error;
+        for (const bool preview : {false,true}) {
+            error.clear();
+            free = 1024*1024*1024;
+            if (!test.render(preview,false,false,-1)) return 22;
+            // Keep the real file system intact while simulating a competing write.
+            free = 512;
+            QElapsedTimer wait;
+            wait.start();
+            while (test.progress()>=0 && wait.elapsed()<10000) {
+                QCoreApplication::processEvents();
+                QThread::msleep(5);
+            }
+            if (test.progress()>=0 || !published.isEmpty() || error!=noSpace || !clean()) return 23;
+        }
+        free = 1024*1024*1024;
+        if (!test.cut(-1,5000,10000) || !test.render(false,false,false,-1)) return 24;
+        QElapsedTimer wait;
+        wait.start();
+        bool staged = false;
+        while (test.progress()>=0 && wait.elapsed()<5000) {
+            QCoreApplication::processEvents();
+            const auto paths = QDir(tmp.path()).entryList({".dr-edit-*"},QDir::Dirs|QDir::Hidden);
+            if (!paths.isEmpty() && QFileInfo::exists(tmp.filePath(paths.first()+"/render.part"))) {
+                staged = true;
+                break;
+            }
+            QThread::msleep(2);
+        }
+        test.cancel();
+        if (!staged || test.progress()>=0 || !clean() || !published.isEmpty()) return 25;
+        std::puts("Reserve before/during render, preview and live cancellation: source SHA-256 unchanged, no leftovers");
+    }
     dr::Timeline edit;
     if (!edit.open(src,24000,2,0) || !edit.cut(1,5000,8000) || !edit.cut(-1,15000,20000)
         || !edit.cut(-2,9000,10000) || edit.length()!=19000) return 3;

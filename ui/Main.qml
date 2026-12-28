@@ -114,6 +114,18 @@ ApplicationWindow {
         if (page === currentPage) return
         if (pageDirty()) { pendingPage = page; unsavedDialog.open() } else currentPage = page
     }
+    readonly property string installBlockReason: {
+        if (app.replayPendingExports > 0 || app.library.progress >= 0 || app.library.editor.progress >= 0)
+            return qsTr("Wait for saving, trimming or export to finish before installing.")
+        if (window.editing && app.library.editor.dirty)
+            return qsTr("Save your project or discard your edits before installing.")
+        if (app.selectiveSaveSeconds > 0)
+            return qsTr("Save the selected replay or close the duration menu first.")
+        if (window.pageDirty()) return qsTr("Save or discard your settings changes before installing.")
+        return ""
+    }
+    Binding { target: updater; property: "installBlocked"; value: !!window.installBlockReason }
+
     function showUpdates() {
         updateDialog.open()
         if (updater.state === "idle") updater.check()
@@ -133,6 +145,7 @@ ApplicationWindow {
 
     Dialog {
         id: updateDialog
+        objectName: "updateDialog"
         readonly property string phase: updater.state
         readonly property bool downloading: phase === "downloading"
         readonly property bool busy: downloading || phase === "checking" || phase === "verifying" || phase === "launching"
@@ -165,8 +178,7 @@ ApplicationWindow {
             if (phase === "available" && !updater.canDownload)
                 return qsTr("The installer or its checksum is not available yet. We will check again in 15 minutes.")
             if (phase === "ready") {
-                if (app.replayPendingExports > 0) return qsTr("Wait for your replays to finish saving.")
-                if (window.pageDirty()) return qsTr("Save or discard your settings changes before installing.")
+                if (window.installBlockReason) return window.installBlockReason
                 return qsTr("Installation will close DesktopReplay and clear the replay buffer. Save any clips you need first.")
             }
             if (phase === "available" || downloading) {
@@ -240,6 +252,7 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ActionButton {
+                    objectName: "hideUpdate"
                     text: updateDialog.downloading ? qsTr("Hide") : qsTr("Close")
                     onClicked: updateDialog.close()
                 }
@@ -262,7 +275,8 @@ ApplicationWindow {
                 }
                 ActionButton {
                     visible: updateDialog.phase === "ready"
-                    enabled: app.replayPendingExports === 0 && !window.pageDirty()
+                    objectName: "installUpdate"
+                    enabled: !updater.installBlocked
                     prominent: true
                     text: qsTr("Close and install")
                     onClicked: updater.install()

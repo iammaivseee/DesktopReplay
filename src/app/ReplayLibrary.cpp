@@ -240,6 +240,8 @@ bool ReplayLibrary::trim(const QString& name, qint64 fromMs, qint64 toMs)
                 refresh();
                 emit notice(tr("Copy saved from %1 s · %2").arg(result.startMs / 1000.0, 0, 'f', 2)
                             .arg(QFileInfo(out).fileName()), true);
+            } else if (result.outOfSpace) {
+                emit notice(tr("Not enough space for the copy and the disk reserve. Free up space and try again."), false);
             } else emit notice(cancelled ? tr("Trim cancelled") : tr("Cannot trim this video. Check the file format and free space."), false);
         }, Qt::QueuedConnection);
     }, fromMs, toMs);

@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
 
 #include <algorithm>
 #include <utility>
@@ -42,7 +43,7 @@ quint64 ReplayExporter::enqueue(ReplayExportJob job)
 int ReplayExporter::pendingJobs() const
 {
     std::lock_guard lock(m_mutex);
-    return static_cast<int>(m_queue.size());
+    return static_cast<int>(m_queue.size()) + int(m_writing);
 }
 
 void ReplayExporter::shutdown()
@@ -75,8 +76,11 @@ void ReplayExporter::workerLoop()
             }
             job = std::move(m_queue.front());
             m_queue.pop_front();
+            m_writing = true;
         }
         runJob(job);
+        std::lock_guard lock(m_mutex);
+        m_writing = false;
     }
 }
 
@@ -100,8 +104,16 @@ void ReplayExporter::runJob(const ReplayExportJob& job)
         return;
     }
 
-    const QString finalPath = uniqueReplayPath(job.outputDirectory, job.fileNameBase, job.extension);
-    const QString temporaryPath = finalPath + QStringLiteral(".part");
+    // Each job owns a private staging directory on the destination volume.
+    // Never truncate an unrelated .part file or expose an unfinished video.
+    QTemporaryDir stage(directory.filePath(".dr-replay-XXXXXX"));
+    if (!stage.isValid()) {
+        emit exportFinished(job.id, false, tr("Cannot create a temporary file. Check folder permissions and free space."),
+                            {}, job.requestedSeconds, actualSeconds);
+        return;
+    }
+    const auto temporaryPath = stage.filePath("replay.part");
+    auto finalPath = uniqueReplayPath(job.outputDirectory, job.fileNameBase, job.extension);
     emit exportStarted(job.id, finalPath);
 
     QString error;
@@ -115,26 +127,12 @@ void ReplayExporter::runJob(const ReplayExportJob& job)
         }
     }
     if (success) {
-        if (!QFile::rename(temporaryPath, finalPath)) {
-            // A stale file may have appeared between the unique-name check and
-            // the rename; never overwrite it.
-            const QString fallback =
-                uniqueReplayPath(job.outputDirectory, job.fileNameBase, job.extension);
-            if (QFile::rename(temporaryPath, fallback)) {
-                DR_LOG_INFO("Replay export completed: {} ({} packets, {:.1f} s)",
-                            fallback.toStdString(), job.packets.size(), actualSeconds);
-                emit exportFinished(job.id, true, QString(), fallback, job.requestedSeconds,
-                                    actualSeconds);
-                return;
-            }
-            error = tr("Cannot rename the temporary file to the final name");
-            success = false;
-            QFile::remove(temporaryPath);
-        }
-    } else {
-        QFile::remove(temporaryPath);
+        // A second writer may have taken the original name while we were muxing.
+        finalPath = uniqueReplayPath(job.outputDirectory, job.fileNameBase, job.extension);
+        success = QFile::rename(temporaryPath, finalPath);
+        if (!success) error = tr("Cannot publish the replay. Check folder permissions and try again.");
     }
-
+    stage.remove();
     if (success) {
         DR_LOG_INFO("Replay export completed: {} ({} packets, {:.1f} s)",
                     finalPath.toStdString(), job.packets.size(), actualSeconds);

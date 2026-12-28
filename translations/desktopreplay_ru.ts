@@ -2,6 +2,9 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Wait for saving, trimming or export to finish before installing.</source><translation>Перед установкой дождитесь завершения сохранения, обрезки или экспорта.</translation></message>
+        <message><source>Save your project or discard your edits before installing.</source><translation>Перед установкой сохраните проект или отмените правки в редакторе.</translation></message>
+        <message><source>Save the selected replay or close the duration menu first.</source><translation>Сначала сохраните выбранный повтор или закройте меню длительности.</translation></message>
         <message><source>Reconnect the device. If it was unavailable at startup, save your replay and restart the buffer.</source><translation>Подключите устройство снова. Если оно было недоступно при запуске, сохраните повтор и перезапустите буфер.</translation></message>
         <message><source>Manage this source in Video → Games and applications.</source><translation>Источник настраивается в разделе «Видео → Игры и приложения».</translation></message>
         <message><source>Back 15 seconds</source><translation>Назад на 15 секунд</translation></message>
@@ -1160,6 +1163,8 @@
     </context>
     <context>
         <name>dr::ReplayExporter</name>
+        <message><source>Cannot create a temporary file. Check folder permissions and free space.</source><translation>Не удалось создать временный файл. Проверьте права на запись в папку и свободное место.</translation></message>
+        <message><source>Cannot publish the replay. Check folder permissions and try again.</source><translation>Не удалось сохранить повтор. Проверьте права на запись в папку и повторите попытку.</translation></message>
         <message>
             <location filename="../src/replay/ReplayExporter.cpp" line="97" />
             <source>Cannot create the export directory: %1</source>
@@ -1185,11 +1190,16 @@
     </context>
     <context>
         <name>dr::Timeline</name>
+        <message><source>Cannot create a temporary file. Check folder permissions and free space.</source><translation>Не удалось создать временный файл. Проверьте права на запись в папку и свободное место.</translation></message>
+        <message><source>Not enough space for export and the disk reserve. Free up space and try again.</source><translation>Для экспорта не хватает места с учётом резерва диска. Освободите место и повторите попытку.</translation></message>
+        <message><source>The source changed. Reopen the recording before exporting.</source><translation>Исходный файл изменился. Откройте запись заново перед экспортом.</translation></message>
+        <message><source>Cannot save the copy. Check folder permissions and try again.</source><translation>Не удалось сохранить копию. Проверьте права на запись в папку и повторите попытку.</translation></message>
         <message><source>Not enough free space for this export.</source><translation>Недостаточно места для экспорта.</translation></message>
         <message><source>Cannot export the recording. Check disk space and the source file.</source><translation>Не удалось экспортировать запись. Проверьте свободное место и исходный файл.</translation></message>
     </context>
     <context>
         <name>dr::ReplayLibrary</name>
+        <message><source>Not enough space for the copy and the disk reserve. Free up space and try again.</source><translation>Для копии не хватает места с учётом резерва диска. Освободите место и повторите попытку.</translation></message>
         <message><source>The file changed or is busy. Refresh the list.</source><translation>Файл изменился или занят. Обновите список.</translation></message>
         <message><source>Enter a valid Windows file name without the extension.</source><translation>Введите допустимое для Windows имя файла без расширения.</translation></message>
         <message><source>Cannot rename this file. Check its name and close other players.</source><translation>Не удалось переименовать файл. Проверьте имя и закройте другие проигрыватели.</translation></message>

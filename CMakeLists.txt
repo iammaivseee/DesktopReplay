@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 1.5.1
+    VERSION 1.5.2
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -83,7 +83,7 @@ endif()
 
 set_source_files_properties(src/main.cpp src/app/Application.cpp src/app/UpdateChecker.cpp
     tools/CaptureProbe.cpp tools/ExportProbe.cpp tools/BufferProbe.cpp
-    tests/ui/VideoSettings.cpp PROPERTIES COMPILE_DEFINITIONS "DR_APP_VERSION=\"${PROJECT_VERSION}\"")
+    tests/unit/update_tests.cpp tests/ui/VideoSettings.cpp PROPERTIES COMPILE_DEFINITIONS "DR_APP_VERSION=\"${PROJECT_VERSION}\"")
 target_compile_definitions(dr_core PUBLIC
     SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE
 )

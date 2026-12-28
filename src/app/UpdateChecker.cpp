@@ -2,6 +2,8 @@
 #include "diagnostics/Logger.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QStorageInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -38,8 +40,9 @@ QString networkError(QNetworkReply* reply)
 }
 } // namespace
 
-UpdateChecker::UpdateChecker(QNetworkAccessManager& network, QString installed)
-    : m_network(network), m_installed(std::move(installed))
+UpdateChecker::UpdateChecker(QNetworkAccessManager& network, QString installed, QString stagingRoot)
+    : m_network(network), m_installed(std::move(installed)),
+      m_stagingRoot(stagingRoot.isEmpty() ? QDir::tempPath() : std::move(stagingRoot))
 {
     m_timer.setSingleShot(true);
     connect(&m_timer, &QTimer::timeout, this, &UpdateChecker::check);
@@ -169,7 +172,9 @@ void UpdateChecker::download()
     if (!canDownload() || (m_state != "available" && m_state != "downloadFailed"
                             && m_state != "checkFailed")) return;
     m_timer.stop();
-    m_directory = std::make_unique<QTemporaryDir>();
+    const auto free = QStorageInfo(m_stagingRoot).bytesAvailable();
+    if (free >= 0 && free < m_size) return downloadFailed("disk");
+    m_directory = std::make_unique<QTemporaryDir>(QDir(m_stagingRoot).filePath("DesktopReplay-XXXXXX"));
     if (!m_directory->isValid()) return downloadFailed("disk");
     m_file.setFileName(m_directory->filePath(QStringLiteral("DesktopReplay-Setup.exe")));
     if (!m_file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return downloadFailed("disk");
@@ -204,10 +209,17 @@ void UpdateChecker::readChunk()
     if (100 * m_received / m_size != percent) emit progressChanged();
 }
 
+void UpdateChecker::setInstallBlocked(bool blocked)
+{
+    if (m_installBlocked == blocked) return;
+    m_installBlocked = blocked;
+    emit installBlockedChanged();
+}
+
 void UpdateChecker::install()
 {
     // Recheck the file in case it changed while the confirmation was pending.
-    if (m_state == "ready") verify(true);
+    if (m_state == "ready" && !m_installBlocked) verify(true);
 }
 
 void UpdateChecker::verify(bool launch)
@@ -236,6 +248,9 @@ void UpdateChecker::verifyChunk(bool launch)
         emit readyToInstall(m_version);
         return;
     }
+    // Verification yields to the UI. A hotkey or an edit may have arrived
+    // since confirmation. Keep the download, but require a new confirmation.
+    if (m_installBlocked) return setState("ready");
     setState("launching");
     if (!QProcess::startDetached(m_file.fileName(), {})) return downloadFailed("launch");
     m_directory->setAutoRemove(false);

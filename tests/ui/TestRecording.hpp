@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QDir>
 #include <limits>
+#include <future>
 #include <QThread>
 
 namespace fixture {
@@ -92,7 +93,9 @@ inline int earlySave()
     }
     engine.stop();
 
+    frozen.reservedBytes = 1024;
     auto job = dr::selectFrozenReplay(frozen,1,dr::ReplayAudioChoice::Both);
+    if (job.reservedBytes!=1024) return 14;
     job.outputDirectory = tmp.path();
     job.fileNameBase = "Replay_test";
     job.extension = job.formatName = "mp4";
@@ -101,18 +104,44 @@ inline int earlySave()
     existing.close();
     QStringList files;
     int failures = 0;
+    std::promise<void> started, proceed;
+    auto writing = started.get_future(), resume = proceed.get_future();
+    QString competingFile;
     dr::ReplayExporter exporter;
+    QObject::connect(&exporter,&dr::ReplayExporter::exportStarted,
+        [&](quint64, const QString& file) {
+            if (!competingFile.isEmpty()) return;
+            competingFile = file;
+            started.set_value();
+            resume.wait_for(std::chrono::seconds(5));
+        });
     QObject::connect(&exporter,&dr::ReplayExporter::exportFinished,
         [&](quint64, bool ok, const QString&, const QString& file, double, double) {
             if (ok) files.append(file);
             else ++failures;
         });
-    if (!exporter.enqueue(job) || !exporter.enqueue(job)) return 7;
+    if (!exporter.enqueue(job) || writing.wait_for(std::chrono::seconds(5))!=std::future_status::ready)
+        return 7;
+    // The worker has popped the job. Simulate a competing writer claiming
+    // both names while this export is still in progress.
+    if (exporter.pendingJobs()!=1) return 15;
+    for (const auto& name : {competingFile, competingFile+".part"}) {
+        QFile other(name);
+        if (!other.open(QIODevice::WriteOnly | QIODevice::NewOnly) || other.write("other")!=5) return 16;
+    }
+    if (!exporter.enqueue(job)) return 7;
     job.reservedBytes = std::numeric_limits<quint64>::max();
     if (!exporter.enqueue(job)) return 8;
+    proceed.set_value();
     exporter.shutdown();
+    if (exporter.pendingJobs()!=0) return 17;
+    for (const auto& name : {competingFile, competingFile+".part"}) {
+        QFile other(name);
+        if (!other.open(QIODevice::ReadOnly) || other.readAll()!="other") return 18;
+    }
     if (files.size()!=2 || files[0]==files[1] || failures!=1 ||
-        !QDir(tmp.path()).entryList({"*.part"},QDir::Files).isEmpty()) return 9;
+        QDir(tmp.path()).entryList({"*.part"},QDir::Files).size()!=1 ||
+        !QDir(tmp.path()).entryList({".dr-replay-*"},QDir::Dirs|QDir::Hidden).isEmpty()) return 9;
     if (!existing.open(QIODevice::ReadOnly) || existing.readAll()!="original") return 10;
     for (const auto& file : files) {
         QProcess video;

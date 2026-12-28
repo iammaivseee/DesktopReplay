@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include <memory>
+#include <functional>
 
 namespace dr {
 class Timeline final : public QObject {
@@ -22,6 +23,8 @@ class Timeline final : public QObject {
     Q_PROPERTY(QVariantList waves READ waves NOTIFY scanned)
     Q_PROPERTY(QStringList names READ names NOTIFY scanned)
 public:
+    using SpaceProbe = std::function<qint64(const QString&)>;
+    explicit Timeline(SpaceProbe probe = {});
     ~Timeline() override;
     bool open(const QString& path, int duration, int count, quint64 reserve);
     Q_INVOKABLE void close();
@@ -63,6 +66,7 @@ private:
     void scan(int track);
     QFileInfo m_file;
     int m_duration = 0, m_count = 0, m_index = -1;
+    SpaceProbe m_freeBytes;
     quint64 m_reserve = 0;
     QList<QVariantMap> m_history;
     QVariantMap m_saved;

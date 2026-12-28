@@ -8,6 +8,7 @@ namespace dr {
 struct TrimResult {
     bool saved = false;
     qint64 startMs = 0;
+    bool outOfSpace = false;
 };
 TrimResult trimReplay(const QString& input, const QString& output, qint64 fromMs, qint64 toMs,
                       std::stop_token cancel = {}, const std::function<void(int)>& progress = {},

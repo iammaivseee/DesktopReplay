@@ -16,9 +16,12 @@ class UpdateChecker final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(qint64 size READ size NOTIFY changed)
     Q_PROPERTY(qint64 received READ received NOTIFY progressChanged)
+    Q_PROPERTY(bool installBlocked READ installBlocked WRITE setInstallBlocked NOTIFY installBlockedChanged)
     Q_PROPERTY(bool canDownload READ canDownload NOTIFY changed)
 public:
-    UpdateChecker(QNetworkAccessManager& network, QString installed);
+    UpdateChecker(QNetworkAccessManager& network, QString installed, QString stagingRoot = {});
+    bool installBlocked() const { return m_installBlocked; }
+    void setInstallBlocked(bool blocked);
     ~UpdateChecker() override;
     QString state() const { return m_state; }
     QString version() const { return m_version; }
@@ -33,6 +36,7 @@ public:
     Q_INVOKABLE void install();
 signals:
     void changed();
+    void installBlockedChanged();
     void progressChanged();
     void updateAvailable(QString version);
     void readyToInstall(QString version);
@@ -47,7 +51,8 @@ private:
     void cleanup();
 
     QNetworkAccessManager& m_network;
-    const QString m_installed;
+    const QString m_installed, m_stagingRoot;
+    bool m_installBlocked = false;
     QTimer m_timer;
     QNetworkReply* m_reply = nullptr;
     QString m_state = QStringLiteral("idle");

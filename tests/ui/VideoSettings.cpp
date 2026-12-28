@@ -1,5 +1,6 @@
 #include "app/Application.hpp"
 #include "app/UpdateChecker.hpp"
+#include "../UpdateFixture.hpp"
 #include "diagnostics/Logger.hpp"
 #include <QApplication>
 #include <QNetworkAccessManager>
@@ -96,7 +97,7 @@ int main(int argc, char** argv)
     // Load the controller without initialize(), which starts system services.
     dr::Application app(settings);
     if (app.videoMonitorIds().isEmpty()) return 77;
-    QNetworkAccessManager network;
+    updateFixture::Network network;
     dr::UpdateChecker updater(network, QStringLiteral(DR_APP_VERSION));
     QQmlApplicationEngine engine;
     auto* context = engine.rootContext();
@@ -147,6 +148,23 @@ int main(int argc, char** argv)
     auto* progressBar = window->findChild<QObject*>("downloadBar");
     auto* fill = window->findChild<QQuickItem*>("downloadFill");
     CHECK_UI(progressBar && fill);
+    auto* updateDialog = window->findChild<QObject*>("updateDialog");
+    auto* hideUpdate = window->findChild<QObject*>("hideUpdate");
+    CHECK_UI(updateDialog && hideUpdate);
+    CHECK_UI(QMetaObject::invokeMethod(window,"showUpdates"));
+    network.last->send(updateFixture::release("99.0.0",updateFixture::hash()));
+    network.last->finish();
+    updater.download();
+    network.last->send("te");
+    qt.processEvents();
+    CHECK_UI(updateDialog->property("percent").toInt()==50);
+    CHECK_UI(QMetaObject::invokeMethod(hideUpdate,"clicked"));
+    qt.processEvents();
+    CHECK_UI(!updateDialog->property("visible").toBool() && updater.state()=="downloading");
+    network.last->send("st");
+    network.last->finish();
+    qt.processEvents();
+    CHECK_UI(updater.state()=="ready" && !updater.installBlocked());
     progressBar->setProperty("indeterminate", false);
     progressBar->setProperty("width", 300);
     for (const auto& theme : {"light", "dark"}) {
@@ -346,6 +364,9 @@ int main(int argc, char** argv)
         };
         CHECK_UI(moveSlider(micGain,200) && moveSlider(systemGain,20));
         CHECK_UI(edit->state()["gains"].toList()==QVariantList({20,200}));
+        CHECK_UI(updater.installBlocked());
+        updater.install();
+        CHECK_UI(updater.state()=="ready");
         CHECK_UI(qAbs(aux->audioOutput()->volume()-0.6)<0.001 && qAbs(sound->property("volume").toDouble()-0.06)<0.001);
         CHECK_UI(preview("track-levels"));
         QString gainExport;
@@ -437,8 +458,10 @@ int main(int argc, char** argv)
         });
         CHECK_UI(edit->render(false,false,false,-1));
         CHECK_UI(!edit->render(false,false,false,-1));
+        CHECK_UI(updater.installBlocked());
         edit->cancel();
         CHECK_UI(edit->progress()<0 && output.isEmpty());
+        CHECK_UI(!updater.installBlocked());
         CHECK_UI(edit->render(false,false,false,-1));
         CHECK_UI(waitUntil([&]{return edit->progress()<0;}) && !output.isEmpty());
         CHECK_UI(fixture::level(fixture::decode(output,0),600)>0.03);
@@ -469,8 +492,10 @@ int main(int argc, char** argv)
         CHECK_UI(!window->property("editing").toBool());
         CHECK_UI(lib->trim(selected, 350, 1900));
         CHECK_UI(!lib->trim(selected, 350, 1900));
+        CHECK_UI(updater.installBlocked());
         CHECK_UI(!app.setRecordingDirectory(destinations.path()));
         CHECK_UI(waitUntil([&]{ return lib->progress() < 0; }));
+        CHECK_UI(!updater.installBlocked());
         CHECK_UI(lib->clips().size() == 6);
         CHECK_UI(QFileInfo::exists(src));
         auto* view = qobject_cast<QQuickWindow*>(window);

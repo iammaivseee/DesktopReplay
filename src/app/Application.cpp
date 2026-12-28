@@ -1345,6 +1345,7 @@ bool Application::enqueueReplay(ReplayExportJob job, const QDateTime& requestedA
         return false;
     }
 
+    emit replayStatsChanged();
     DR_LOG_INFO("Replay export queued: id={}, requested={:.1f} s, available={:.1f} s, name={}.{}",
                 id, seconds, actualSeconds, baseName.toStdString(), extension.toStdString());
     return true;
