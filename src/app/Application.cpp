@@ -16,6 +16,8 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QFileDialog>
+#include <QTemporaryFile>
 #include <QGuiApplication>
 #include <QQmlEngine>
 #include <QScreen>
@@ -45,6 +47,9 @@ Application::Application(SettingsManager settings, QObject* parent)
     : QObject(parent)
     , m_settings(std::move(settings))
 {
+    m_outputDirectory = m_settings.settings().storage.outputDirectory;
+    m_library.setDirectory(m_outputDirectory);
+    m_library.setReserve(reserveMiB());
     connect(&m_capture, &CaptureManager::stateChanged, this, &Application::captureStateChanged);
     connect(&m_capture, &CaptureManager::statsChanged, this, &Application::captureStatsChanged);
 
@@ -88,6 +93,8 @@ Application::Application(SettingsManager settings, QObject* parent)
 
 Application::~Application()
 {
+    cancelVideoCheck();
+    if (m_videoWorker.joinable()) m_videoWorker.join();
     stopRecording();
 }
 
@@ -108,6 +115,8 @@ bool Application::initialize()
     m_outputDirectory =
         storage.outputDirectory.isEmpty() ? SettingsManager::defaultOutputDirectory() : storage.outputDirectory;
 
+    m_library.setDirectory(m_outputDirectory);
+    m_library.setReserve(reserveMiB());
     DR_LOG_INFO("Settings file: {}", m_settings.filePath().toStdString());
     DR_LOG_INFO("Replay output directory: {}", m_outputDirectory.toStdString());
     DR_LOG_INFO("Theme: {}", m_themeManager.mode().toStdString());
@@ -755,6 +764,45 @@ void Application::playNotificationSound(bool success)
 #endif
 }
 
+bool Application::chooseRecordingDirectory()
+{
+    const auto path = QFileDialog::getExistingDirectory(nullptr, tr("Choose a recording folder"), m_outputDirectory);
+    return path.isEmpty() || setRecordingDirectory(path);
+}
+
+bool Application::setRecordingDirectory(const QString& path)
+{
+    if (!QDir::isAbsolutePath(path) || !QFileInfo(path).isDir() || m_library.progress() >= 0
+        || replayPendingExports() > 0) return false;
+    const auto folder = QDir(path).canonicalPath();
+    if (folder.isEmpty()) return false;
+    QTemporaryFile test(QDir(folder).filePath(".dr-write-test-XXXXXX"));
+    if (!test.open()) return false;
+
+    const auto previous = m_settings.settings();
+    auto next = previous;
+    next.storage.outputDirectory = folder;
+    m_settings.setSettings(next);
+    if (!m_settings.save()) { m_settings.setSettings(previous); return false; }
+    m_outputDirectory = folder;
+    m_library.setDirectory(folder);
+    emit outputDirectoryChanged();
+    return true;
+}
+
+bool Application::setReserveMiB(int mib)
+{
+    if (mib < 0 || mib > 1024 * 1024) return false;
+    const auto previous = m_settings.settings();
+    auto next = previous;
+    next.storage.minFreeSpaceMiB = mib;
+    m_settings.setSettings(next);
+    if (!m_settings.save()) { m_settings.setSettings(previous); return false; }
+    m_library.setReserve(mib);
+    emit outputDirectoryChanged();
+    return true;
+}
+
 bool Application::setOutputFormat(int index)
 {
     if (index < 0 || index > 1) return false;
@@ -1206,6 +1254,7 @@ bool Application::enqueueReplay(ReplayExportJob job, const QDateTime& requestedA
     const double seconds = job.requestedSeconds;
     const StorageSettings& storage = m_settings.settings().storage;
     job.outputDirectory = m_outputDirectory;
+    job.reservedBytes = quint64(storage.minFreeSpaceMiB) << 20;
     const quint64 required = estimatedReplayBytes(job);
     const qint64 available = replayAvailableBytes(job.outputDirectory);
     if (insufficientReplaySpace(available, required)) {

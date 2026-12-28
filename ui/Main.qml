@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtMultimedia
 
 ApplicationWindow {
     id: window
@@ -1072,7 +1073,7 @@ ApplicationWindow {
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 16
-                spacing: 8
+                spacing: window.height < 630 ? 3 : 8
                 Label {
                     text: "DesktopReplay"
                     color: t.textPrimary
@@ -1084,6 +1085,7 @@ ApplicationWindow {
                 Repeater {
                     model: [
                         {id: "Overview", title: qsTr("Overview")},
+                        {id: "Library", title: qsTr("Gallery")},
                         {id: "Video", title: qsTr("Video")},
                         {id: "Games", title: qsTr("Games")},
                         {id: "Replay/Export", title: qsTr("Save replays")}, 
@@ -1096,7 +1098,7 @@ ApplicationWindow {
                         id: nav
                         required property var modelData
                         Layout.fillWidth: true
-                        implicitHeight: 42
+                        implicitHeight: window.height < 630 ? 35 : 42
                         text: modelData.title
                         highlighted: window.currentPage === modelData.id
                         contentItem: Text {
@@ -1144,6 +1146,337 @@ ApplicationWindow {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Loader {
+                id: galleryLoader
+                anchors.fill: parent
+                anchors.margins: width < 670 ? 14 : 24
+                active: window.currentPage === "Library" && window.visible && window.visibility !== Window.Minimized
+                sourceComponent: ColumnLayout {
+                    id: gallery
+                    objectName: "galleryPage"
+                    spacing: 12
+                    property var selected: null
+                    readonly property bool busy: app.library.progress >= 0
+                    readonly property bool compact: width < 680
+                    property int cutIn: 0
+                    property int cutOut: 0
+                    property string feedback: ""
+                    property bool success: true
+                    function clock(ms) {
+                        const secs = Math.floor(ms / 1000)
+                        return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0")
+                            + "." + Math.floor(ms % 1000 / 100)
+                    }
+                    function choose(clip) {
+                        player.stop()
+                        selected = null
+                        cutIn = 0
+                        cutOut = 0
+                        feedback = ""
+                        selected = clip
+                    }
+                    Component.onCompleted: app.library.refresh()
+                    Connections {
+                        target: app.library
+                        function onNotice(message, ok) {
+                            gallery.feedback = message
+                            gallery.success = ok
+                        }
+                        function onChanged() {
+                            if (gallery.selected && !app.library.clips.some(c => c.name === gallery.selected.name))
+                                gallery.choose(null)
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { Layout.fillWidth: true; text: qsTr("Gallery"); color: window.t.textPrimary; font.pixelSize: 28; font.weight: Font.DemiBold }
+                        ActionButton { text: qsTr("Refresh"); onClicked: app.library.refresh() }
+                        ActionButton { text: qsTr("Open folder"); onClicked: app.openOutputFolder() }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        color: window.t.textSecondary
+                        text: app.outputDirectory
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                    }
+                    Label {
+                        visible: gallery.feedback.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: gallery.feedback
+                        color: gallery.success ? window.t.successColor : window.t.errorColor
+                    }
+                    RowLayout {
+                        visible: gallery.busy
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Saving copy · %1%").arg(app.library.progress); color: window.t.textPrimary }
+                        ProgressBar { Layout.fillWidth: true; from: 0; to: 100; value: app.library.progress }
+                        ActionButton { text: qsTr("Cancel"); onClicked: app.library.cancel() }
+                    }
+                    RowLayout {
+                        Layout.fillHeight: true
+                        Layout.fillWidth: true
+                        spacing: gallery.compact ? 10 : 18
+                        ColumnLayout {
+                            Layout.preferredWidth: Math.min(320, gallery.width * 0.32)
+                            Layout.maximumWidth: Layout.preferredWidth
+                            Layout.fillHeight: true
+                            spacing: 10
+                            ThemedTextField {
+                                id: searchClips
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                placeholderText: qsTr("Search recordings")
+                                selectByMouse: true
+                            }
+                            ListView {
+                                id: clips
+                                objectName: "galleryList"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 4
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar {}
+                                model: app.library.clips.filter(c => c.name.toLowerCase().includes(searchClips.text.trim().toLowerCase()))
+                                delegate: ItemDelegate {
+                                    id: clipRow
+                                    required property var modelData
+                                    implicitHeight: 65
+                                    width: clips.width - 8
+                                    highlighted: !!gallery.selected && gallery.selected.name === modelData.name
+                                    onClicked: gallery.choose(modelData)
+                                    Accessible.name: modelData.name
+                                    ToolTip.visible: hovered && titleText.truncated
+                                    ToolTip.text: modelData.name
+                                    background: Rectangle {
+                                        radius: 6
+                                        color: clipRow.highlighted ? window.t.controlPressedBackground
+                                            : clipRow.hovered ? window.t.controlHoverBackground : window.t.surfaceBackground
+                                        border.color: clipRow.highlighted ? window.t.accentColor : window.t.borderColor
+                                    }
+                                    contentItem: ColumnLayout {
+                                        Label {
+                                            id: titleText
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            textFormat: Text.PlainText
+                                            text: clipRow.modelData.name
+                                            elide: Text.ElideMiddle
+                                            font.weight: Font.DemiBold
+                                            color: window.t.textPrimary
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: clipRow.modelData.date + "  ·  " + clipRow.modelData.size
+                                            font.pixelSize: gallery.compact ? 10 : 12
+                                            elide: Text.ElideRight
+                                            color: window.t.textSecondary
+                                        }
+                                    }
+                                }
+                                Label {
+                                    anchors.centerIn: parent
+                                    width: parent.width - 10
+                                    visible: clips.count === 0
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    text: searchClips.text ? qsTr("No matches") : qsTr("No recordings yet")
+                                    color: window.t.textSecondary
+                                }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.minimumWidth: 0
+                            spacing: gallery.height < 550 ? 5 : 10
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: gallery.selected ? gallery.selected.name : qsTr("Preview")
+                                textFormat: Text.PlainText
+                                elide: Text.ElideMiddle
+                                color: window.t.textPrimary
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                            }
+                            MediaPlayer {
+                                id: player
+                                objectName: "clipPlayer"
+                                source: gallery.selected ? gallery.selected.url : ""
+                                videoOutput: preview
+                                audioOutput: AudioOutput { id: sound; volume: 0.6 }
+                                onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
+                                onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia && seekable) position = 1
+                                onErrorOccurred: function(error, message) {
+                                    if (gallery.selected) {
+                                        gallery.success = false
+                                        gallery.feedback = qsTr("Cannot play this recording.") + " " + message
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.minimumHeight: 64
+                                color: gallery.selected ? "#101012" : window.t.surfaceBackground
+                                radius: 6
+                                border.color: window.t.borderColor
+                                VideoOutput { id: preview; anchors.fill: parent; anchors.margins: 1 }
+                                Label {
+                                    anchors.centerIn: parent
+                                    width: parent.width - 30
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    visible: !gallery.selected
+                                    text: app.library.clips.length ? qsTr("Select a recording to preview or trim it.")
+                                        : qsTr("Save a replay using %1. It will appear here.").arg(app.instantSaveHotkey)
+                                    color: window.t.textSecondary
+                                }
+                            }
+                            RowLayout {
+                                visible: !!gallery.selected
+                                Layout.fillWidth: true
+                                ActionButton {
+                                    text: player.playing ? qsTr("Pause") : qsTr("Play")
+                                    enabled: player.hasVideo
+                                    onClicked: player.playing ? player.pause() : player.play()
+                                }
+                                ThemedSlider {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 30
+                                    enabled: player.seekable
+                                    from: 0; to: Math.max(1, player.duration)
+                                    value: player.position
+                                    onMoved: player.position = Math.round(value)
+                                    Accessible.name: qsTr("Position")
+                                }
+                                Label {
+                                    text: gallery.clock(player.position) + " / " + gallery.clock(player.duration)
+                                    color: window.t.textSecondary
+                                    font.pixelSize: gallery.compact ? 11 : 13
+                                }
+                                ActionButton {
+                                    text: sound.muted ? "×" : "♪"
+                                    Accessible.name: sound.muted ? qsTr("Unmute") : qsTr("Mute")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: Accessible.name
+                                    onClicked: sound.muted = !sound.muted
+                                }
+                            }
+                            RowLayout {
+                                visible: !!gallery.selected && player.duration > 0
+                                Layout.fillWidth: true
+                                ActionButton {
+                                    text: qsTr("In") + "  " + gallery.clock(gallery.cutIn)
+                                    enabled: player.position < gallery.cutOut
+                                    onClicked: gallery.cutIn = player.position
+                                }
+                                ActionButton {
+                                    text: qsTr("Out") + "  " + gallery.clock(gallery.cutOut)
+                                    enabled: player.position > gallery.cutIn
+                                    onClicked: gallery.cutOut = player.position
+                                }
+                                Item { Layout.fillWidth: true }
+                                ActionButton {
+                                    text: qsTr("Reset")
+                                    onClicked: { gallery.cutIn = 0; gallery.cutOut = player.duration }
+                                }
+                            }
+                            Label {
+                                visible: !!gallery.selected && player.duration > 0
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                wrapMode: Text.Wrap
+                                text: qsTr("Set In and Out at the playhead. The copy starts at the preceding keyframe.")
+                                color: window.t.textSecondary
+                                font.pixelSize: 12
+                            }
+                            RowLayout {
+                                visible: !!gallery.selected && player.audioTracks.length > 1
+                                Layout.fillWidth: true
+                                Label { text: qsTr("Audio track"); color: window.t.textSecondary }
+                                ThemedComboBox {
+                                    Layout.fillWidth: true
+                                    model: Array.from(player.audioTracks, (track, i) => qsTr("Track %1").arg(i + 1))
+                                    currentIndex: player.activeAudioTrack
+                                    onActivated: function(index) { player.activeAudioTrack = index }
+                                }
+                            }
+                            Flow {
+                                visible: !!gallery.selected
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: childrenRect.height
+                                spacing: 6
+                                enabled: !gallery.busy
+                                ActionButton {
+                                    prominent: true
+                                    text: qsTr("Save copy")
+                                    enabled: player.hasVideo && gallery.cutOut > gallery.cutIn
+                                    onClicked: {
+                                        player.pause()
+                                        gallery.feedback = ""
+                                        app.library.trim(gallery.selected.name, gallery.cutIn, gallery.cutOut)
+                                    }
+                                }
+                                ActionButton { text: qsTr("Rename"); onClicked: editClip.begin(false) }
+                                ActionButton { text: qsTr("Delete"); onClicked: editClip.begin(true) }
+                            }
+                        }
+                    }
+                    Dialog {
+                        id: editClip
+                        modal: true
+                        anchors.centerIn: parent
+                        width: Math.min(gallery.width - 24, 450)
+                        padding: 20
+                        property bool remove: false
+                        property string original
+                        function begin(deleting) {
+                            player.pause()
+                            remove = deleting
+                            original = gallery.selected.name
+                            newName.text = gallery.selected.base
+                            open()
+                            if (!deleting) { newName.forceActiveFocus(); newName.selectAll() }
+                        }
+                        background: Rectangle { radius: 8; color: window.t.elevatedSurface; border.color: window.t.borderColor }
+                        contentItem: ColumnLayout {
+                            spacing: 16
+                            Label {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: editClip.remove ? qsTr("Move %1 to the Recycle Bin?").arg(editClip.original)
+                                    : qsTr("New name without extension")
+                                color: window.t.textPrimary
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            ThemedTextField { id: newName; visible: !editClip.remove; Layout.fillWidth: true; maximumLength: 180 }
+                            RowLayout {
+                                Layout.alignment: Qt.AlignRight
+                                ActionButton { text: qsTr("Cancel"); onClicked: editClip.close() }
+                                ActionButton {
+                                    enabled: editClip.remove || newName.text.trim().length > 0
+                                    text: editClip.remove ? qsTr("Move to Recycle Bin") : qsTr("Rename")
+                                    onClicked: {
+                                        const name = editClip.original, base = newName.text, remove = editClip.remove
+                                        editClip.close()
+                                        gallery.choose(null)
+                                        Qt.callLater(function() {
+                                            if (remove) app.library.trashClip(name)
+                                            else app.library.renameClip(name, base)
+                                        })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             ScrollView {
                 id: mainScroll
                 objectName: "settingsScroll"
@@ -1176,7 +1509,7 @@ ApplicationWindow {
                     videoRateControlDraft = app.videoRateControlIndex
                 }
                 anchors.fill: parent
-                visible: window.currentPage !== "Audio/System" && window.currentPage !== "Settings/Hotkeys"
+                visible: window.currentPage !== "Library" && window.currentPage !== "Audio/System" && window.currentPage !== "Settings/Hotkeys"
                 clip: true
                 contentWidth: availableWidth
                 ColumnLayout {
@@ -1446,7 +1779,31 @@ ApplicationWindow {
                         SettingRow {
                             title: qsTr("Destination")
                             value: app.outputDirectory
-                            ActionButton { text: qsTr("Open folder"); onClicked: app.openOutputFolder() }
+                            Row {
+                                spacing: 6
+                                ActionButton {
+                                    text: qsTr("Change folder")
+                                    enabled: app.library.progress < 0 && app.replayPendingExports === 0
+                                    onClicked: if (!app.chooseRecordingDirectory())
+                                        toast.show(qsTr("Cannot save to this folder. Check access and try again."), false)
+                                }
+                                ActionButton { text: qsTr("Open folder"); onClicked: app.openOutputFolder() }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Free space reserve (MiB)")
+                            description: qsTr("Stop saving before the disk fills up. Existing recordings are kept.")
+                            ThemedSpinBox {
+                                objectName: "diskReserve"
+                                from: 0; to: 1048576; stepSize: 256
+                                editable: true
+                                width: 165
+                                value: app.reserveMiB
+                                onValueModified: if (!app.setReserveMiB(value)) {
+                                    value = app.reserveMiB
+                                    toast.show(qsTr("Could not save settings"), false)
+                                }
+                            }
                         }
                         SettingRow { title: qsTr("Export queue"); value: app.replayPendingExports.toString() }
                     }
@@ -1469,6 +1826,45 @@ ApplicationWindow {
                                 model: app.videoMonitorNames
                                 currentIndex: mainScroll.videoMonitorDraft
                                 onActivated: function(index) { mainScroll.videoMonitorDraft = index }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Automatic setup")
+                            description: app.videoCheck.running
+                                ? qsTr("Testing the video encoder with synthetic frames…")
+                                : app.videoCheck.failed ? qsTr("No stable mode found. Close demanding apps and try again.")
+                                : qsTr("Briefly loads the GPU without recording your screen or sound. Test before starting a game.")
+                            ActionButton {
+                                objectName: "checkHardware"
+                                text: app.videoCheck.running ? qsTr("Cancel") : qsTr("Test this PC")
+                                onClicked: {
+                                    if (app.videoCheck.running) app.cancelVideoCheck()
+                                    else app.checkVideo(app.videoMonitorIds[mainScroll.videoMonitorDraft])
+                                }
+                            }
+                        }
+                        SettingRow {
+                            property var result: app.videoCheck
+                            visible: !!result.encoder && result.monitor === app.videoMonitorIds[mainScroll.videoMonitorDraft]
+                            title: visible ? qsTr("%1×%2 · %3 FPS · %4 Mbps")
+                                .arg(result.width).arg(result.height).arg(result.fps).arg(result.bitrate) : ""
+                            description: visible ? qsTr("%1 · %2 fresh FPS in the test. Uses Auto, H.264 and Adaptive. Apply to restart capture.")
+                                .arg(result.encoder).arg(result.measured) : ""
+                            ActionButton {
+                                objectName: "useRecommendation"
+                                text: qsTr("Fill in settings")
+                                onClicked: {
+                                    const result = app.videoCheck
+                                    if (!result.encoder || result.monitor !== app.videoMonitorIds[mainScroll.videoMonitorDraft]) return
+                                    mainScroll.videoResolutionDraft = result.resolution
+                                    mainScroll.videoProfileDraft = 2
+                                    mainScroll.videoRateControlDraft = 0
+                                    mainScroll.videoEncoderDraft = 0
+                                    mainScroll.videoCodecDraft = 0
+                                    mainScroll.videoFpsDraft = result.fps
+                                    mainScroll.videoBitrateDraft = result.bitrate
+                                    toast.show(qsTr("Check the settings and click Apply to save."), true)
+                                }
                             }
                         }
                         SettingRow {
@@ -2215,6 +2611,7 @@ ApplicationWindow {
         target: app
 
         function onReplaySaveFinished(success, message, path) {
+            if (success && galleryLoader.active) app.library.refresh()
             saveNotification.showResult(message, success)
             app.playNotificationSound(success)
         }

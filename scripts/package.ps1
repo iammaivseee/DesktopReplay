@@ -6,6 +6,9 @@ $stage = Join-Path $root ('out\installer-stage-' + [guid]::NewGuid().ToString('N
 $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
 if (!(Test-Path $iscc)) { throw 'Inno Setup 6 was not found.' }
 if (!(Test-Path (Join-Path $build 'DesktopReplay.exe'))) { throw 'Build Release first.' }
+foreach ($required in @('Qt6Multimedia.dll','multimedia\ffmpegmediaplugin.dll','qml\QtMultimedia\qmldir','avcodec-61.dll','avformat-61.dll','avutil-59.dll','swscale-8.dll','swresample-5.dll')) {
+    if (!(Test-Path -LiteralPath (Join-Path $build $required))) { throw "Missing Qt 6.8.3 playback component: $required" }
+}
 $version = (Get-Item (Join-Path $build 'DesktopReplay.exe')).VersionInfo.ProductVersion
 $scriptPath = Join-Path $root 'installer\DesktopReplay.iss'
 if (!$version -or !(Select-String -LiteralPath $scriptPath -SimpleMatch ('#define AppVersion "' + $version + '"') -Quiet)) {
@@ -14,7 +17,7 @@ if (!$version -or !(Select-String -LiteralPath $scriptPath -SimpleMatch ('#defin
 New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item (Join-Path $build 'DesktopReplay.exe') $stage
 Copy-Item (Join-Path $build '*.dll') $stage -Exclude 'gtest*.dll'
-foreach ($dir in @('generic','iconengines','imageformats','networkinformation','platforms','qml','styles','tls')) {
+foreach ($dir in @('generic','iconengines','imageformats','multimedia','networkinformation','platforms','qml','styles','tls')) {
     if (Test-Path (Join-Path $build $dir)) { Copy-Item (Join-Path $build $dir) $stage -Recurse }
 }
 $crt = Get-ChildItem 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT' -Directory | Sort-Object FullName -Descending | Select-Object -First 1

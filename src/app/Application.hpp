@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QScreen>
+#include "app/ReplayLibrary.hpp"
 
 #include "capture/CaptureManager.hpp"
 #include "audio/MicrophoneGain.hpp"
@@ -26,6 +27,8 @@ struct ReplayExportJob;
 // replay engine. The shell only talks to this object, never to DXGI or FFmpeg.
 class Application : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap videoCheck READ videoCheck NOTIFY videoCheckChanged)
+    Q_PROPERTY(QObject* library READ library CONSTANT)
     Q_PROPERTY(QVariantMap sources READ sources NOTIFY sourcesChanged)
     Q_PROPERTY(QStringList windowLabels READ windowLabels NOTIFY windowsChanged)
     Q_PROPERTY(QVariantList gameProfiles READ gameProfiles NOTIFY sourcesChanged)
@@ -36,6 +39,7 @@ class Application : public QObject {
     Q_PROPERTY(QString settingsPath READ settingsPath CONSTANT)
     Q_PROPERTY(QString logPath READ logPath CONSTANT)
     Q_PROPERTY(int outputFormat READ outputFormat NOTIFY outputFormatChanged)
+    Q_PROPERTY(int reserveMiB READ reserveMiB NOTIFY outputDirectoryChanged)
     Q_PROPERTY(QString outputDirectory READ outputDirectory NOTIFY outputDirectoryChanged)
     Q_PROPERTY(QStringList startupWarnings READ startupWarnings NOTIFY startupWarningsChanged)
     Q_PROPERTY(bool captureRunning READ captureRunning NOTIFY captureStateChanged)
@@ -120,6 +124,10 @@ public:
     bool initialize();
     void shutdown();
 
+    QVariantMap videoCheck() const { return m_videoCheck; }
+    Q_INVOKABLE void checkVideo(const QString& monitorId);
+    Q_INVOKABLE void cancelVideoCheck() { m_videoWorker.request_stop(); }
+    ReplayLibrary* library() { return &m_library; }
     ThemeManager* themeManager() { return &m_themeManager; }
 
     QString language() const { return toString(m_settings.settings().general.language); }
@@ -130,6 +138,10 @@ public:
     QString settingsPath() const;
     QString logPath() const;
     int outputFormat() const { return m_settings.settings().storage.container == ContainerFormat::Mkv ? 1 : 0; }
+    int reserveMiB() const { return m_settings.settings().storage.minFreeSpaceMiB; }
+    Q_INVOKABLE bool setReserveMiB(int mib);
+    Q_INVOKABLE bool chooseRecordingDirectory();
+    bool setRecordingDirectory(const QString& path);
     Q_INVOKABLE bool setOutputFormat(int index);
     QString outputDirectory() const { return m_outputDirectory; }
     QStringList startupWarnings() const { return m_startupWarnings; }
@@ -260,6 +272,7 @@ signals:
     void windowsChanged();
     void replayBufferSettingsChanged();
     void videoSettingsChanged();
+    void videoCheckChanged();
     void audioSettingsChanged();
     void hotkeySettingsChanged();
     // Emitted for every save attempt so the shell can show a toast even when
@@ -291,6 +304,9 @@ private:
     bool updateGames(const AppSettings& next);
     static unsigned talkVirtualKey(int index);
     SettingsManager m_settings;
+    ReplayLibrary m_library;
+    QVariantMap m_videoCheck;
+    std::jthread m_videoWorker;
     ThemeManager m_themeManager;
     CaptureManager m_capture;
     ReplayEngine* m_replay = nullptr;

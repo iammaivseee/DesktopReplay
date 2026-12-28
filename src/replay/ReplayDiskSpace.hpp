@@ -12,7 +12,7 @@ namespace dr {
 // Packet memory includes metadata, providing a conservative size estimate.
 inline quint64 estimatedReplayBytes(const ReplayExportJob& job)
 {
-    quint64 total = 0;
+    quint64 total = job.reservedBytes;
     const auto add = [&total](const auto& packets) {
         for (const auto& packet : packets) {
             if (!packet) continue;
@@ -22,7 +22,7 @@ inline quint64 estimatedReplayBytes(const ReplayExportJob& job)
         }
     };
     add(job.packets); add(job.audioPackets); add(job.micPackets);
-    const quint64 overhead = std::max<quint64>(1024 * 1024, total / 20);
+    const quint64 overhead = std::max<quint64>(1024 * 1024, (total - job.reservedBytes) / 20);
     return overhead > std::numeric_limits<quint64>::max() - total
         ? std::numeric_limits<quint64>::max() : total + overhead;
 }

@@ -28,6 +28,7 @@ struct ReplayExportJob {
     AudioStreamInfo audioInfo;
     int64_t audioStartPts = 0;
     QString outputDirectory;
+    quint64 reservedBytes = 0;
     QString fileNameBase;  // Replay_2026-12-10_18-30-00_1m
     QString extension;     // mp4 / mkv
     QString formatName;    // mp4 / matroska

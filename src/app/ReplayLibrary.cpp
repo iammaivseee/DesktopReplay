@@ -1,0 +1,136 @@
+#include "app/ReplayLibrary.hpp"
+#include <QDir>
+#include <QDateTime>
+#include <QLocale>
+#include <QRegularExpression>
+#include <QUrl>
+#ifdef DR_HAS_ENCODING
+#include "replay/ClipTrimmer.hpp"
+#include "replay/ReplayDiskSpace.hpp"
+#include "replay/ReplayNaming.hpp"
+#endif
+
+namespace dr {
+ReplayLibrary::~ReplayLibrary()
+{
+    cancel();
+    if (m_worker.joinable()) m_worker.join();
+}
+
+void ReplayLibrary::setDirectory(const QString& path)
+{
+    if (path == m_path) return;
+    m_path = path;
+    m_clips.clear();
+    m_files.clear();
+    emit changed();
+}
+
+void ReplayLibrary::refresh()
+{
+    m_files.clear();
+    m_clips.clear();
+    m_root = m_path.isEmpty() ? QString() : QDir(m_path).canonicalPath();
+    if (!m_root.isEmpty()) {
+        const auto files = QDir(m_root).entryInfoList({"*.mp4", "*.mkv"},
+            QDir::Files | QDir::Readable | QDir::NoSymLinks, QDir::Time);
+        const QLocale locale;
+        for (const auto& file : files) {
+            if (file.size() <= 0 || file.isJunction() || file.isSymLink()) continue;
+            const auto time = file.lastModified();
+            m_files.insert(file.fileName(), file);
+            m_clips.append(QVariantMap{
+                {"name", file.fileName()}, {"base", file.completeBaseName()},
+                {"url", QUrl::fromLocalFile(file.absoluteFilePath())},
+                {"size", locale.formattedDataSize(file.size(), 1)},
+                {"date", time.toString("dd.MM.yyyy  HH:mm")}});
+        }
+    }
+    emit changed();
+}
+
+QString ReplayLibrary::resolve(const QString& name) const
+{
+    // Reject stale selections, arbitrary paths and reparse points.
+    if (m_progress >= 0 || !m_files.contains(name) || m_root != QDir(m_path).canonicalPath()) return {};
+    const auto& listed = m_files.constFind(name).value();
+    const QFileInfo file(listed.absoluteFilePath());
+    if (!file.isFile() || file.isSymLink() || file.isJunction() || file.canonicalPath() != m_root
+        || file.size() != listed.size() || file.lastModified() != listed.lastModified()) return {};
+    return file.absoluteFilePath();
+}
+
+bool ReplayLibrary::reject(const QString& text)
+{
+    emit notice(text, false);
+    return false;
+}
+
+bool ReplayLibrary::renameClip(const QString& name, const QString& base)
+{
+    const QString path = resolve(name);
+    if (path.isEmpty()) return reject(tr("The file changed or is busy. Refresh the list."));
+    static const QRegularExpression invalid(QStringLiteral(R"re([<>:"/\\|?*\x00-\x1F]|[. ]$|^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$))re"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (base.isEmpty() || base.size() > 180 || base != base.trimmed() || invalid.match(base).hasMatch())
+        return reject(tr("Enter a valid Windows file name without the extension."));
+    const auto target = QDir(m_root).filePath(base + "." + QFileInfo(path).suffix());
+    if (target == path) return true;
+    if (QFileInfo::exists(target) || QFileInfo::exists(target + ".part") || !QFile::rename(path, target))
+        return reject(tr("Cannot rename this file. Check its name and close other players."));
+    refresh();
+    emit notice(tr("File renamed"), true);
+    return true;
+}
+
+bool ReplayLibrary::trashClip(const QString& name)
+{
+    const auto path = resolve(name);
+    if (path.isEmpty() || !QFile::moveToTrash(path))
+        return reject(tr("Cannot move this file to the Recycle Bin. Refresh the list or close other players."));
+    refresh();
+    emit notice(tr("Moved to the Recycle Bin"), true);
+    return true;
+}
+
+void ReplayLibrary::cancel()
+{
+    if (m_worker.joinable()) m_worker.request_stop();
+}
+
+bool ReplayLibrary::trim(const QString& name, qint64 fromMs, qint64 toMs)
+{
+#ifdef DR_HAS_ENCODING
+    const auto path = resolve(name);
+    if (path.isEmpty() || fromMs < 0 || toMs <= fromMs)
+        return reject(tr("Check the selected file and time range."));
+    const auto free = replayAvailableBytes(m_root);
+    if (insufficientReplaySpace(free, m_reserve + 1024 * 1024))
+        return reject(replayInsufficientSpaceMessage(free, m_reserve + 1024 * 1024));
+    const QFileInfo info(path);
+    const auto out = uniqueReplayPath(m_root, info.completeBaseName().left(160) + "_clip", info.suffix());
+    m_progress = 0;
+    emit progressChanged();
+    m_worker = std::jthread([this, path, out, reserve = m_reserve](std::stop_token token, qint64 first, qint64 last) {
+        const auto result = trimReplay(path, out, first, last, token, [this](int value) {
+            QMetaObject::invokeMethod(this, [this, value] {
+                m_progress = value;
+                emit progressChanged();
+            }, Qt::QueuedConnection);
+        }, reserve);
+        QMetaObject::invokeMethod(this, [this, result, out, cancelled = token.stop_requested()] {
+            m_progress = -1;
+            emit progressChanged();
+            if (result.saved) {
+                refresh();
+                emit notice(tr("Copy saved from %1 s · %2").arg(result.startMs / 1000.0, 0, 'f', 2)
+                            .arg(QFileInfo(out).fileName()), true);
+            } else emit notice(cancelled ? tr("Trim cancelled") : tr("Cannot trim this video. Check the file format and free space."), false);
+        }, Qt::QueuedConnection);
+    }, fromMs, toMs);
+    return true;
+#else
+    return reject(tr("Trimming is unavailable in this build."));
+#endif
+}
+}

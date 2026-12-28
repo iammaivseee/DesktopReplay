@@ -1,4 +1,4 @@
-#define AppVersion "0.9.0"
+#define AppVersion "1.0.0"
 #ifndef StageDir
 #define StageDir "..\out\installer-stage"
 #endif
@@ -39,6 +39,8 @@ Name: "autostart"; Description: "{cm:Autostart}"; Flags: unchecked
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DesktopReplay"; ValueData: """{app}\DesktopReplay.exe"" --background"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Files]
+Source: "licenses\*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\speexdsp-1.2.1\COPYING"; DestDir: "{app}\licenses"; DestName: "SpeexDSP.txt"; Flags: ignoreversion
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

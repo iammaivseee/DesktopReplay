@@ -13,6 +13,12 @@
 #include <QFontDatabase>
 #include <QEventLoop>
 #include <QDir>
+#include <QThread>
+#include <QProcess>
+#include <QElapsedTimer>
+#ifdef DR_HAS_ENCODING
+#include "replay/SnapshotExporter.hpp"
+#endif
 #include <cstdio>
 
 #define CHECK_UI(expr) do { if (!(expr)) { std::fprintf(stderr, "Line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
@@ -47,7 +53,10 @@ int main(int argc, char** argv)
     dr::SettingsManager settings(path);
     dr::AppSettings initial;
     initial.general.autoEnableReplayBuffer = false;
+    if (qEnvironmentVariableIsSet("DR_TEST_GAME_WINDOW"))
+        initial.hotkeys = {"Ctrl+Alt+Shift+F23", "Ctrl+Alt+Shift+F24"};
     initial.video.nativeResolution = true;
+    initial.storage.outputDirectory = directory.path();
     settings.setSettings(initial);
     CHECK_UI(settings.save());
 
@@ -72,7 +81,95 @@ int main(int argc, char** argv)
         qt.processEvents();
         return view && view->grabWindow().save(QDir(previews).filePath(name + ".png"));
     };
+    CHECK_UI(!app.setRecordingDirectory("relative"));
+    CHECK_UI(!app.setRecordingDirectory(path));
+    CHECK_UI(!app.setReserveMiB(-1));
+    CHECK_UI(app.setReserveMiB(256));
+    CHECK_UI(settings.load() && settings.settings().storage.minFreeSpaceMiB == 256);
+    QTemporaryDir destinations;
+    CHECK_UI(app.setRecordingDirectory(destinations.path()));
+    CHECK_UI(settings.load() && settings.settings().storage.outputDirectory == QDir(destinations.path()).canonicalPath());
+    CHECK_UI(app.setRecordingDirectory(directory.path()));
+    CHECK_UI(window->setProperty("currentPage", "Library"));
+    qt.processEvents();
+    auto* gallery = window->findChild<QObject*>("galleryPage");
+    CHECK_UI(gallery && window->findChild<QObject*>("clipPlayer"));
+    CHECK_UI(app.library()->clips().isEmpty());
+    CHECK_UI(preview("library"));
+    auto* lib = app.library();
+    CHECK_UI(!lib->trashClip("../settings.json"));
+    CHECK_UI(!lib->renameClip("settings.json", "oops"));
+#ifdef DR_HAS_ENCODING
+    {
+        dr::ReplayBuffer video;
+        dr::VideoEncoderConfig cfg;
+        cfg.size = QSize(320, 180);
+        cfg.preferredEncoder = "libx264";
+        cfg.onPacket = [&](const AVPacket& p) { video.push(p, 0, 1); };
+        QString error;
+        auto encoder = dr::VideoEncoder::create(cfg, &error);
+        CHECK_UI(encoder);
+        std::vector<uint8_t> pixels(320 * 180 * 4);
+        for (int i = 0; i < 90; ++i) {
+            for (int y = 0; y < 180; ++y) {
+                for (int x = 0; x < 320; ++x) {
+                    const int j = (y * 320 + x) * 4;
+                    pixels[j] = 100 + x / 3;
+                    pixels[j+1] = 60 + (y + i) % 160;
+                    pixels[j+2] = 16 + (x + 2*i) % 100;
+                    pixels[j+3] = 255;
+                }
+            }
+            CHECK_UI(encoder->encodeFrame(pixels.data(), 320 * 4, i, &error));
+        }
+        const auto info = encoder->streamInfo();
+        CHECK_UI(encoder->finish(&error));
+        const auto src = directory.filePath("Replay_2026-12-28_12-30-00_3s.mp4");
+        CHECK_UI(dr::exportSnapshotToMp4(video.snapshotLastSeconds(3), info, src, &error));
+        CHECK_UI(QFile::copy(src, directory.filePath("other.mp4")));
+        CHECK_UI(QFile::copy(src, directory.filePath("hidden.mp4.part")));
+        lib->refresh();
+        CHECK_UI(lib->clips().size() == 2);
+        CHECK_UI(!lib->renameClip("other.mp4", "../invalid"));
+        CHECK_UI(!lib->renameClip("other.mp4", "NUL"));
+        CHECK_UI(!lib->renameClip("other.mp4", "Replay_2026-12-28_12-30-00_3s"));
+        CHECK_UI(lib->renameClip("other.mp4", "Тест"));
+        CHECK_UI(QFileInfo::exists(directory.filePath("Тест.mp4")));
+        CHECK_UI(!lib->trim("Тест.mp4", 1000, 0));
+        CHECK_UI(QMetaObject::invokeMethod(gallery, "choose", Q_ARG(QVariant, lib->clips().first())));
+        auto* player = window->findChild<QObject*>("clipPlayer");
+        auto waitUntil = [&](auto ready) {
+            QElapsedTimer timer;
+            timer.start();
+            while (!ready() && timer.elapsed() < 12000) {
+                qt.processEvents();
+                QThread::msleep(10);
+            }
+            return ready();
+        };
+        CHECK_UI(waitUntil([&]{ return player->property("duration").toInt() > 2700; }));
+        CHECK_UI(QMetaObject::invokeMethod(player, "play"));
+        CHECK_UI(waitUntil([&]{ return player->property("position").toInt() > 150; }));
+        CHECK_UI(QMetaObject::invokeMethod(player, "pause"));
+        CHECK_UI(preview("player"));
+        const auto selected = lib->clips().first().toMap()["name"].toString();
+        CHECK_UI(lib->trim(selected, 350, 1900));
+        CHECK_UI(!lib->trim(selected, 350, 1900));
+        CHECK_UI(!app.setRecordingDirectory(destinations.path()));
+        CHECK_UI(waitUntil([&]{ return lib->progress() < 0; }));
+        CHECK_UI(lib->clips().size() == 3);
+        CHECK_UI(QFileInfo::exists(src));
+        auto* view = qobject_cast<QQuickWindow*>(window);
+        view->resize(760,540);
+        qt.processEvents();
+        CHECK_UI(preview("player-small"));
+        view->resize(1000,720);
+    }
+#endif
     CHECK_UI(window->setProperty("currentPage", "Games"));
+    qt.processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK_UI(!window->findChild<QObject*>("clipPlayer"));
     qt.processEvents();
     auto* talk = window->findChild<QObject*>("talkKey");
     CHECK_UI(talk && talk->property("count").toInt() == 9);
@@ -84,6 +181,71 @@ int main(int argc, char** argv)
     CHECK_UI(!app.saveGame(-1, 60, 10, 0));
     CHECK_UI(!app.removeGame(0));
     CHECK_UI(preview("games"));
+#ifdef DR_HAS_ENCODING
+    if (qEnvironmentVariableIsSet("DR_TEST_GAME_WINDOW")) {
+        QProcess child;
+        child.start(qt.applicationDirPath() + "/dr_game_source_probe.exe", {"--child"});
+        CHECK_UI(child.waitForStarted(5000));
+        auto waitUntil = [&](auto ready) {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < 5000) {
+                qt.processEvents();
+                if (ready()) return true;
+                QThread::msleep(40);
+            }
+            return false;
+        };
+        int row = -1;
+        CHECK_UI(waitUntil([&] {
+            for (const auto& source : dr::appWindows()) {
+                if (source.pid != child.processId() || source.caption != "DesktopReplay capture test") continue;
+                app.refreshWindows();
+                const auto entries = app.windowLabels();
+                if (entries.count(source.label()) != 1) return false;
+                row = entries.indexOf(source.label());
+                return row >= 0;
+            }
+            return false;
+        }));
+        CHECK_UI(app.applySources(row + 1, 1, row + 1, 6));
+        CHECK_UI(app.saveGame(row, 30, 8, 0));
+        CHECK_UI(app.gameProfiles().size() == 1);
+        CHECK_UI(settings.load() && !settings.settings().general.autoEnableReplayBuffer);
+        CHECK_UI(app.initialize());
+        CHECK_UI(!app.replayActive() && app.sources()["window"].toInt() == row + 1);
+        CHECK_UI(app.setRecordingEnabled(true));
+        CHECK_UI(waitUntil([&] { return app.replayPacketCount() > 15; }));
+        CHECK_UI(app.audioActive() && !app.microphoneActive());
+        CHECK_UI(app.recordingStats().value("target").toInt() == 30);
+        const int before = app.replayPacketCount();
+        CHECK_UI(app.applySources(row + 1, 1, row + 1, 7));
+        CHECK_UI(app.replayPacketCount() >= before);
+        CHECK_UI(app.saveGame(row, 45, 10, 1));
+        CHECK_UI(waitUntil([&] { return app.replayPacketCount() > 15; }));
+        CHECK_UI(app.gameProfiles().size() == 1 && app.sources().value("mbps").toInt() == 10);
+        CHECK_UI(app.recordingStats().value("target").toInt() == 45);
+        CHECK_UI(settings.load() && settings.settings().games.size() == 1 && settings.settings().games.front().fps == 45);
+        CHECK_UI(settings.settings().audio.talkKeyIndex == 7 && settings.settings().audio.processMode == 1);
+        QString savedPath;
+        auto connection = QObject::connect(&app, &dr::Application::replaySaveFinished,
+            [&](bool ok, const QString&, const QString& file) { if (ok) savedPath = file; });
+        CHECK_UI(app.saveReplay(1));
+        CHECK_UI(waitUntil([&] { return !savedPath.isEmpty(); }));
+        QObject::disconnect(connection);
+        CHECK_UI(QFileInfo(savedPath).size() > 0 && QFileInfo(savedPath).canonicalPath() == QDir(directory.path()).canonicalPath());
+        child.terminate();
+        CHECK_UI(child.waitForFinished(3000));
+        CHECK_UI(waitUntil([&]{ return !app.replayActive(); }));
+        CHECK_UI(!app.setRecordingEnabled(true));
+        CHECK_UI(!app.replayActive());
+        CHECK_UI(app.applySources(0, 0, 0, 6));
+        CHECK_UI(app.removeGame(0));
+        CHECK_UI(app.gameProfiles().isEmpty());
+        app.shutdown();
+        std::puts("Game profile: 30 -> 45 FPS; key kept history; closed source blocked restart");
+    }
+#endif
     CHECK_UI(window->setProperty("currentPage", "Replay/Buffer"));
     qt.processEvents();
     auto* estimate = window->findChild<QObject*>("historyEstimate");
@@ -116,6 +278,38 @@ int main(int argc, char** argv)
     CHECK_UI(profile && fps && apply);
     CHECK_UI(profile->property("count").toInt() == 3 && fps->property("count").toInt() == 3);
     CHECK_UI(!apply->property("enabled").toBool());
+    auto click = [&](QObject* item) {
+        if (!item || !item->property("enabled").toBool()) return false;
+        const bool ok = QMetaObject::invokeMethod(item, "clicked");
+        qt.processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return ok;
+    };
+    if (qEnvironmentVariableIsSet("DR_TEST_GPU_CHECK")) {
+        auto* test = window->findChild<QObject*>("checkHardware");
+        CHECK_UI(test && click(test));
+        CHECK_UI(app.videoCheck().value("running").toBool());
+        QElapsedTimer clock;
+        clock.start();
+        while (app.videoCheck().value("running").toBool() && clock.elapsed() < 25000) {
+            qt.processEvents();
+            QThread::msleep(20);
+        }
+        qt.processEvents();
+        const auto result = app.videoCheck();
+        std::printf("GPU check: %s %dx%d %d/%d FPS, %d Mbps\n",
+            qPrintable(result.value("encoder").toString()), result.value("width").toInt(),
+            result.value("height").toInt(), result.value("measured").toInt(),
+            result.value("fps").toInt(), result.value("bitrate").toInt());
+        CHECK_UI(!result.value("encoder").toString().isEmpty());
+        CHECK_UI(preview("recommendation"));
+        CHECK_UI(click(window->findChild<QObject*>("useRecommendation")));
+        CHECK_UI(profile->property("currentIndex").toInt() == 2);
+        CHECK_UI(fps->property("currentValue").toInt() == result.value("fps").toInt());
+        CHECK_UI(settings.load() && dr::performanceProfile(settings.settings().video.preset) == dr::PerformanceProfile::Balanced);
+        CHECK_UI(QMetaObject::invokeMethod(window, "discardCurrentPage"));
+        CHECK_UI(!apply->property("enabled").toBool());
+    }
     const auto activate = [](QObject* control, int index) {
         return QMetaObject::invokeMethod(control, "activated", Q_ARG(int, index));
     };
@@ -164,13 +358,6 @@ int main(int argc, char** argv)
     auto* confirm = editor->findChild<QObject*>("confirmDuration");
     CHECK_UI(add && minutes && seconds && confirm);
     CHECK_UI(preview("durations"));
-    auto click = [&](QObject* item) {
-        if (!item || !item->property("enabled").toBool()) return false;
-        const bool ok = QMetaObject::invokeMethod(item, "clicked");
-        qt.processEvents();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        return ok;
-    };
     CHECK_UI(click(add));
     CHECK_UI(!confirm->property("enabled").toBool());
     minutes->setProperty("text", "1");

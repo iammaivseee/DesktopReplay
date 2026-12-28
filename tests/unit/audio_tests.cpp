@@ -6,6 +6,7 @@
 #include <cmath>
 #include <random>
 #include "replay/SnapshotExporter.hpp"
+#include "replay/ClipTrimmer.hpp"
 #include <QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -27,6 +28,10 @@ TEST(ReplayDiskSpaceTest, CountsAllTracksAndChecksAvailableSpace)
     job.micPackets.push_back(packet);
     const quint64 required = dr::estimatedReplayBytes(job);
     EXPECT_EQ(required, 4u * 1024 * 1024);
+    job.reservedBytes = 1024ull << 20;
+    EXPECT_EQ(dr::estimatedReplayBytes(job), (1024ull << 20) + required);
+    job.reservedBytes = std::numeric_limits<quint64>::max();
+    EXPECT_EQ(dr::estimatedReplayBytes(job), std::numeric_limits<quint64>::max());
     EXPECT_TRUE(dr::insufficientReplaySpace(static_cast<qint64>(required) - 1, required));
     EXPECT_FALSE(dr::insufficientReplaySpace(static_cast<qint64>(required), required));
     EXPECT_FALSE(dr::insufficientReplaySpace(-1, required));
@@ -46,6 +51,7 @@ static void verifyAudioEnd(bool adaptive)
     dr::ReplayBuffer video, audio(1, 48000, false);
     dr::VideoEncoderConfig videoConfig;
     videoConfig.size = QSize(160, 120);
+    videoConfig.gopSeconds = 1;
     videoConfig.preferredEncoder = QStringLiteral("libx264");
     videoConfig.onPacket = [&](const AVPacket& packet) { video.push(packet, 0, 1); };
     QString error;
@@ -61,6 +67,7 @@ static void verifyAudioEnd(bool adaptive)
     auto audioEncoder = dr::AudioEncoder::create(audioConfig, &error);
     ASSERT_NE(audioEncoder, nullptr) << error.toStdString();
     const auto audioInfo = audioEncoder->streamInfo();
+    EXPECT_GT(audioInfo.frameSize, 0);
     std::vector<float> samples(48000 * 2 * 3, 0.1f);
     ASSERT_TRUE(audioEncoder->encode(samples.data(), 48000 * 3, 2, 48000, 0, &error));
     ASSERT_TRUE(audioEncoder->finish(&error));
@@ -88,6 +95,50 @@ static void verifyAudioEnd(bool adaptive)
     EXPECT_EQ(format->streams[2]->codecpar->codec_type, AVMEDIA_TYPE_AUDIO);
     EXPECT_GT(format->streams[2]->duration, 0);
     avformat_close_input(&format);
+    for (QString ext : {"mp4", "mkv"}) {
+        const auto src = directory.filePath("Тест видео." + ext);
+        const auto dest = directory.filePath("Фрагмент." + ext);
+        ASSERT_TRUE(dr::exportSnapshot(video.snapshotLastSeconds(10), videoInfo,
+            packets, audioInfo, 0, src, ext == "mkv" ? "matroska" : "mp4", &error, packets)) << error.toStdString();
+        const auto originalSize = QFileInfo(src).size();
+        int progress = 0;
+        const auto trim = dr::trimReplay(src, dest, 1210, 1740, {}, [&](int p) {
+            EXPECT_GT(p, progress);
+            progress = p;
+        });
+        ASSERT_TRUE(trim.saved) << ext.toStdString();
+        EXPECT_NEAR(trim.startMs, 1000, 2);
+        EXPECT_GT(progress, 80);
+        ASSERT_EQ(avformat_open_input(&format, dest.toUtf8(), nullptr, nullptr), 0);
+        ASSERT_EQ(avformat_find_stream_info(format, nullptr), 0);
+        ASSERT_EQ(format->nb_streams, 3u);
+        EXPECT_NEAR(format->duration / 1000000.0, 0.74, 0.04);
+        int counts[3]{};
+        auto* packet = av_packet_alloc();
+        while (av_read_frame(format, packet) >= 0) {
+            const int track = packet->stream_index;
+            ASSERT_LT(track, 3);
+            if (!counts[track]++) {
+                if (track == 0) EXPECT_TRUE(packet->flags & AV_PKT_FLAG_KEY);
+                EXPECT_NEAR(packet->pts * av_q2d(format->streams[track]->time_base), 0, 0.025);
+            }
+            av_packet_unref(packet);
+        }
+        av_packet_free(&packet);
+        avformat_close_input(&format);
+        for (auto count : counts) EXPECT_GT(count, 15);
+        EXPECT_FALSE(dr::trimReplay(src, dest, 0, 500).saved);
+        EXPECT_FALSE(dr::trimReplay(src, src, 0, 500).saved);
+        const auto unused = directory.filePath("unused." + ext);
+        EXPECT_FALSE(dr::trimReplay(src, unused, 2000, 500).saved);
+        EXPECT_FALSE(dr::trimReplay(src, unused, 0, 1700, {}, {}, std::numeric_limits<quint64>::max()).saved);
+        EXPECT_FALSE(QFileInfo::exists(unused));
+        std::stop_source stop;
+        EXPECT_FALSE(dr::trimReplay(src, unused, 0, 1700, stop.get_token(), [&](int) { stop.request_stop(); }).saved);
+        EXPECT_FALSE(QFileInfo::exists(unused));
+        EXPECT_TRUE(QDir(directory.path()).entryList({"*.part"}, QDir::Files).isEmpty());
+        EXPECT_EQ(originalSize, QFileInfo(src).size());
+    }
 }
 
 TEST(AudioExportTest, TrimsAudioAtFrozenVideoEnd) { verifyAudioEnd(false); }
@@ -179,6 +230,28 @@ TEST(VoiceProcessorTest, EchoCancellationReducesSyntheticEcho)
         if (frame >= 400) for (int i = 0; i < block; ++i) outputEnergy += mic[2*i] * mic[2*i];
     }
     EXPECT_LT(outputEnergy, inputEnergy * 0.5);
+}
+
+TEST(AudioMixerTest, MutedSpeechCannotLeakOnReopenAcrossSampleRates)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> mic(441, 0.75f);
+    ASSERT_TRUE(mixer.push(1, mic.data(), 441, 1, 44100, 0, 1.0f));
+    ASSERT_TRUE(mixer.push(1, mic.data(), 441, 1, 44100, 480, 0.0f));
+    std::fill(mic.begin(), mic.end(), 0.0f);
+    ASSERT_TRUE(mixer.push(1, mic.data(), 441, 1, 44100, 960, 1.0f));
+    auto tracks = mixer.readSeparate(480, 960);
+    EXPECT_EQ(tracks[1], std::vector<float>(1920, 0.0f));
+}
+
+TEST(VoiceProcessorTest, MutedBlockStaysSilentAfterSpeechAndEchoProcessing)
+{
+    dr::VoiceProcessor processor(48000, 2, 480, true, true);
+    std::vector<float> reference(960, 0.2f), mic(960, 0.4f);
+    processor.process(reference, mic);
+    std::fill(mic.begin(), mic.end(), 0.0f);
+    processor.process(reference, mic);
+    EXPECT_EQ(mic, std::vector<float>(960, 0.0f));
 }
 
 TEST(AudioMixerTest, KeepsSourcesSeparate)

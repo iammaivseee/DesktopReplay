@@ -107,6 +107,13 @@ void ReplayExporter::runJob(const ReplayExportJob& job)
     QString error;
     bool success = exportSnapshot(job.packets, job.streamInfo, job.audioPackets, job.audioInfo,
                                   job.audioStartPts, temporaryPath, job.formatName, &error, job.micPackets);
+    if (success && job.reservedBytes) {
+        const auto freeAfterWrite = replayAvailableBytes(job.outputDirectory);
+        if (insufficientReplaySpace(freeAfterWrite, job.reservedBytes)) {
+            error = replayInsufficientSpaceMessage(freeAfterWrite, job.reservedBytes);
+            success = false;
+        }
+    }
     if (success) {
         if (!QFile::rename(temporaryPath, finalPath)) {
             // A stale file may have appeared between the unique-name check and

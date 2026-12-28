@@ -72,8 +72,11 @@ static double signalFor(DWORD pid, bool exclude)
     QString error;
     double peak = 0;
     int blocks = 0;
+    int timely = 0;
     if (!input.start(cfg, [&]() {return clock.nsecsElapsed();},
-        [&](const float* data, int frames, int channels, int rate, int64_t) {
+        [&](const float* data, int frames, int channels, int rate, int64_t timestamp) {
+            const auto delay = clock.nsecsElapsed() - timestamp;
+            if (delay > -10000000 && delay < 150000000) ++timely;
             double x = 0, y = 0;
             for (int i = 0; i < frames; ++i) {
                 double phase = 6.28318530718 * 1000 * i / rate;
@@ -92,7 +95,8 @@ static double signalFor(DWORD pid, bool exclude)
     const bool running = input.isRunning();
     input.stop();
     std::printf("exclude=%d blocks=%d signal=%.7f running=%d\n", exclude, blocks, peak, running);
-    return running ? peak : -1;
+    std::printf("timely blocks=%d\n", timely);
+    return running && (exclude || timely >= 50) ? peak : -1;
 }
 
 int main(int argc, char** argv)
@@ -141,6 +145,9 @@ int main(int argc, char** argv)
         config.captureVendorId = monitor.adapterVendorId;
         config.size = QSize(384, 240);
         config.bitrateKbps = 1500;
+        config.systemAudioEnabled = true;
+        config.audioPid = target.pid;
+        config.audioProcessName = "Synthetic child";
         return replay.start(config, why, device);
     })) {
         std::printf("Capture start failed: %s\n", qPrintable(error));
@@ -158,7 +165,14 @@ int main(int argc, char** argv)
     auto stats = replay.stats();
     std::printf("frames=%llu matches=%d resized=%d closed=%d packets=%zu restarts=%llu\n",
         capture.stats().frames, matches, resized, stopped, stats.packetCount, replay.encoderRestarts());
-    const bool ok = matches == 4 && resized && stopped && stats.packetCount > 30 && !replay.encoderRestarts();
+    std::vector<dr::ReplayPacketPtr> video, audio;
+    dr::VideoStreamInfo videoInfo;
+    dr::AudioStreamInfo audioInfo;
+    int64_t audioStart = 0;
+    const bool snapshot = replay.createSnapshotWithAudio(2, &video, &videoInfo, &audio, &audioInfo,
+                                                         &audioStart, &error);
+    std::printf("snapshot=%d video=%zu audio=%zu active=%d\n", snapshot, video.size(), audio.size(), replay.audioActive());
+    const bool ok = snapshot && audio.size() > 70 && replay.audioActive() && matches == 4 && resized && stopped && stats.packetCount > 30 && !replay.encoderRestarts();
     replay.stop();
     if (!ok) return 7;
     return included > 0.00005 && excluded >= 0 && excluded < included * 0.3 ? 0 : 8;

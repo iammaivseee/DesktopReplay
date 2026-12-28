@@ -23,6 +23,12 @@ bool AudioMixer::push(int source, const float* samples, int frames, int channels
         || sampleRate <= 0 || frames > sampleRate * 2) return false;
     std::lock_guard lock(m_mutex);
     auto& input = m_inputs[source];
+    // Missing samples already read as silence. Never feed muted speech into
+    // the resampling filter: its delay would leak into the next open block.
+    if (gain == 0.0f) {
+        input.anchored = false;
+        return true;
+    }
     if (!input.resampler || input.rate != sampleRate || input.channels != channels) {
         swr_free(&input.resampler);
         AVChannelLayout inLayout{}, outLayout{};

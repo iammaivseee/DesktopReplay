@@ -2,6 +2,45 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Change folder</source><translation>Сменить папку</translation></message>
+        <message><source>Cannot save to this folder. Check access and try again.</source><translation>Не удалось сохранить в эту папку. Проверьте права доступа и повторите попытку.</translation></message>
+        <message><source>Free space reserve (MiB)</source><translation>Резерв места на диске (МиБ)</translation></message>
+        <message><source>Stop saving before the disk fills up. Existing recordings are kept.</source><translation>При нехватке места сохранение остановится. Ранее записанные ролики останутся на диске.</translation></message>
+        <message><source>Audio track</source><translation>Дорожка звука</translation></message>
+        <message><source>Track %1</source><translation>Дорожка %1</translation></message>
+        <message><source>Automatic setup</source><translation>Автоподбор настроек</translation></message>
+        <message><source>Testing the video encoder with synthetic frames…</source><translation>Проверяем кодировщик на тестовых кадрах…</translation></message>
+        <message><source>No stable mode found. Close demanding apps and try again.</source><translation>Стабильный режим не найден. Закройте ресурсоёмкие программы и повторите тест.</translation></message>
+        <message><source>Briefly loads the GPU without recording your screen or sound. Test before starting a game.</source><translation>Ненадолго нагружает видеокарту. Экран и звук не записываются. Запускайте до игры.</translation></message>
+        <message><source>Test this PC</source><translation>Проверить ПК</translation></message>
+        <message><source>%1×%2 · %3 FPS · %4 Mbps</source><translation>%1×%2 · %3 FPS · %4 Мбит/с</translation></message>
+        <message><source>%1 · %2 fresh FPS in the test. Uses Auto, H.264 and Adaptive. Apply to restart capture.</source><translation>%1 · %2 новых кадров/с в тесте. Автовыбор кодировщика, H.264, адаптивный профиль. Применение перезапустит запись.</translation></message>
+        <message><source>Fill in settings</source><translation>Подставить</translation></message>
+        <message><source>Check the settings and click Apply to save.</source><translation>Проверьте параметры и примените настройки видео.</translation></message>
+        <message><source>Gallery</source><translation>Галерея</translation></message>
+        <message><source>Refresh</source><translation>Обновить</translation></message>
+        <message><source>Saving copy · %1%</source><translation>Сохранение копии · %1%</translation></message>
+        <message><source>Search recordings</source><translation>Поиск по записям</translation></message>
+        <message><source>No matches</source><translation>Ничего не найдено</translation></message>
+        <message><source>No recordings yet</source><translation>Записей пока нет</translation></message>
+        <message><source>Preview</source><translation>Просмотр</translation></message>
+        <message><source>Cannot play this recording.</source><translation>Не удалось воспроизвести запись.</translation></message>
+        <message><source>Select a recording to preview or trim it.</source><translation>Выберите запись для просмотра или обрезки.</translation></message>
+        <message><source>Save a replay using %1. It will appear here.</source><translation>Сохраните повтор с помощью %1. Он появится здесь.</translation></message>
+        <message><source>Pause</source><translation>Пауза</translation></message>
+        <message><source>Play</source><translation>Пуск</translation></message>
+        <message><source>Unmute</source><translation>Включить звук</translation></message>
+        <message><source>Mute</source><translation>Выключить звук</translation></message>
+        <message><source>In</source><translation>От</translation></message>
+        <message><source>Out</source><translation>До</translation></message>
+        <message><source>Reset</source><translation>Сброс</translation></message>
+        <message><source>Set In and Out at the playhead. The copy starts at the preceding keyframe.</source><translation>Переместите ползунок и нажмите «От» или «До». Копия начнётся с предыдущего ключевого кадра.</translation></message>
+        <message><source>Save copy</source><translation>Сохранить копию</translation></message>
+        <message><source>Rename</source><translation>Переименовать</translation></message>
+        <message><source>Delete</source><translation>Удалить</translation></message>
+        <message><source>Move %1 to the Recycle Bin?</source><translation>Переместить «%1» в корзину?</translation></message>
+        <message><source>New name without extension</source><translation>Новое имя без расширения</translation></message>
+        <message><source>Move to Recycle Bin</source><translation>В корзину</translation></message>
         <message><source>Games</source><translation>Игры</translation></message>
         <message><source>Games and applications</source><translation>Игры и приложения</translation></message>
         <message><source>Choose what to capture and how each game is recorded.</source><translation>Выберите источники видео и звука и настройте запись для отдельных игр.</translation></message>
@@ -875,6 +914,7 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Choose a recording folder</source><translation>Выберите папку для записей</translation></message>
         <message><source>Application audio ended. Select the source again.</source><translation>Звук приложения недоступен. Выберите источник заново.</translation></message>
         <message><source>Select the window again in Games. Desktop capture remains off.</source><translation>Выберите окно заново в разделе «Игры». Захват рабочего стола отключён.</translation></message>
         <message><source>Select the audio application again in Games.</source><translation>Выберите приложение для звука заново в разделе «Игры».</translation></message>
@@ -1070,5 +1110,19 @@
         <message><source>The selected window was closed. Recording stopped.</source><translation>Окно закрыто. Запись остановлена.</translation></message>
         <message><source>Window capture unavailable (0x%1).</source><translation>Захват окна недоступен (0x%1).</translation></message>
         <message><source>Window capture could not start.</source><translation>Не удалось начать запись окна.</translation></message>
+    </context>
+    <context>
+        <name>dr::ReplayLibrary</name>
+        <message><source>The file changed or is busy. Refresh the list.</source><translation>Файл изменился или занят. Обновите список.</translation></message>
+        <message><source>Enter a valid Windows file name without the extension.</source><translation>Введите допустимое для Windows имя файла без расширения.</translation></message>
+        <message><source>Cannot rename this file. Check its name and close other players.</source><translation>Не удалось переименовать файл. Проверьте имя и закройте другие проигрыватели.</translation></message>
+        <message><source>File renamed</source><translation>Файл переименован</translation></message>
+        <message><source>Cannot move this file to the Recycle Bin. Refresh the list or close other players.</source><translation>Не удалось переместить файл в корзину. Обновите список или закройте другие проигрыватели.</translation></message>
+        <message><source>Moved to the Recycle Bin</source><translation>Файл перемещён в корзину</translation></message>
+        <message><source>Check the selected file and time range.</source><translation>Проверьте выбранный файл и границы фрагмента.</translation></message>
+        <message><source>Copy saved from %1 s · %2</source><translation>Копия сохранена с %1 с · %2</translation></message>
+        <message><source>Trim cancelled</source><translation>Обрезка отменена</translation></message>
+        <message><source>Cannot trim this video. Check the file format and free space.</source><translation>Не удалось обрезать запись. Проверьте формат и свободное место.</translation></message>
+        <message><source>Trimming is unavailable in this build.</source><translation>В этой сборке обрезка недоступна.</translation></message>
     </context>
 </TS>

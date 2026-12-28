@@ -390,6 +390,7 @@ AudioStreamInfo AudioEncoder::streamInfo() const
     info.sampleRate = m_codec->sample_rate;
     info.channels = m_codec->ch_layout.nb_channels;
     info.sampleFormat = m_codec->sample_fmt;
+    info.frameSize = m_codec->frame_size;
     info.timeBaseNum = m_codec->time_base.num;
     info.timeBaseDen = m_codec->time_base.den;
     if (m_codec->extradata != nullptr && m_codec->extradata_size > 0) {

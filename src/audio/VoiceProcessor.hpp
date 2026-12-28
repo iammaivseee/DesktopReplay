@@ -42,8 +42,15 @@ public:
             for (int c = 0; c < m_channels; ++c) { a += mic[i * m_channels + c]; b += reference[i * m_channels + c]; }
             m_mic[i] = pcm(a / m_channels); m_ref[i] = pcm(b / m_channels);
         }
+        const bool silent = std::all_of(m_mic.begin(), m_mic.end(), [](auto s) { return s == 0; });
         if (m_echo) { speex_echo_cancellation(m_echo, m_mic.data(), m_ref.data(), m_out.data()); m_mic.swap(m_out); }
         if (m_pre) speex_preprocess_run(m_pre, m_mic.data());
+        // Advance the adaptive filters, but keep fully muted blocks silent
+        // even if the previous frame or the echo reference has a tail.
+        if (silent) {
+            std::fill(mic.begin(), mic.end(), 0.0f);
+            return;
+        }
         for (int i = 0; i < m_frames; ++i)
             for (int c = 0; c < m_channels; ++c) mic[i * m_channels + c] = m_mic[i] / 32768.0f;
     }

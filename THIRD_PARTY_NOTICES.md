@@ -5,15 +5,20 @@
 
 | Компонент | Версия | Лицензия | Использование |
 | --- | --- | --- | --- |
-| Qt (Core, Gui, Qml, Quick, QuickControls2, Multimedia, Linguist) | 6.8.3 | LGPL-3.0 (варианты GPL-3.0/коммерческая) | GUI, QML, звук уведомлений, локализация |
+| Qt (Core, Gui, Qml, Quick, QuickControls2, Multimedia, Linguist) | 6.8.3 | LGPL-3.0 (варианты GPL-3.0/коммерческая) | GUI, QML, проигрыватель галереи, локализация |
+| FFmpeg из Qt Multimedia | 7.1, avutil-59 | LGPL-2.1-or-later | Воспроизведение записей в галерее |
+| fmt | vcpkg baseline `d8503b31` | MIT | Форматирование сообщений |
+| SpeexDSP | 1.2.1 | BSD, см. `speexdsp-1.2.1/COPYING` | Обработка микрофона |
 | spdlog | vcpkg baseline `d8503b31` | MIT | Логирование |
 | GoogleTest | vcpkg baseline `d8503b31` | BSD-3-Clause | Unit-тесты (не входит в runtime) |
-| FFmpeg (libavcodec, libavformat, libavutil, libswscale, libswresample) | `N-129746-g840e827cc0-20261209` | **GPL-3.0** (сборка BtbN `win64-gpl-shared`, `--enable-gpl`) | Захват кадров → H.264/MP4, конвертация цвета |
+| FFmpeg (libavcodec, libavformat, libavutil, libswscale, libswresample) | `N-129746-g840e827cc0-20261209` | **GPL-3.0** (сборка BtbN `win64-gpl-shared`, `--enable-gpl`) | Кодирование, экспорт и обрезка роликов, конвертация цвета |
 | NVENC headers / AMF / oneVPL | в составе сборки FFmpeg | MIT / MIT / MIT | Аппаратные энкодеры |
 | CMake | 4.4.4 | BSD-3-Clause | Сборка |
 | Ninja | 1.13.2 | Apache-2.0 | Сборка |
 | Inno Setup | 6.x (этап 15) | Inno Setup License | Установщик |
 | Сегментные шрифты Windows (Segoe UI Variable, Segoe Fluent Icons) | ОС | Системные, не поставляются | Типографика и иконки |
+
+В установщик 1.0.0 включены тексты лицензий GPL 3.0, LGPL 3.0, LGPL 2.1, fmt, spdlog и SpeexDSP. Они устанавливаются в `licenses` вместе с этим файлом. Версии и условия двух сборок FFmpeg проверены по `av_version_info()` и `avutil_license()` из соответствующих DLL. Исходники Qt доступны в [архиве Qt 6.8.3](https://download.qt.io/archive/qt/6.8/6.8.3/), исходники FFmpeg 7.1 — в [архиве FFmpeg](https://ffmpeg.org/releases/).
 
 ## Qt
 

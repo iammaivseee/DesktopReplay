@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.9.0
+    VERSION 1.0.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -31,7 +31,7 @@ endif()
 
 option(DESKTOPREPLAY_BUILD_TESTS "Build DesktopReplay unit tests" ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network Multimedia)
 qt_standard_project_setup()
 qt_policy(SET QTP0001 NEW)  # /qt/qml/ resource prefix for QML modules
 
@@ -199,6 +199,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
         src/replay/ReplayFramePipeline.cpp
         src/replay/ReplayExporter.cpp
         src/replay/ReplayNaming.cpp
+        src/replay/ClipTrimmer.cpp
         src/replay/ReplaySelection.cpp
         src/replay/SnapshotExporter.cpp
     )
@@ -294,7 +295,7 @@ endif()
 qt_add_executable(DesktopReplay WIN32
     src/main.cpp
     src/app/version.rc
-    src/app/Application.cpp src/app/GameSources.cpp
+    src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/VideoCheck.cpp
     src/app/UpdateChecker.cpp
     src/app/GlobalHotkey.cpp
     src/presentation/ThemeManager.cpp
@@ -309,7 +310,7 @@ target_link_libraries(DesktopReplay PRIVATE
     Qt6::Network
     Qt6::Qml
     Qt6::Quick
-    Qt6::QuickControls2
+    Qt6::QuickControls2 Qt6::Multimedia
 )
 
 set_source_files_properties(ui/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
@@ -396,10 +397,10 @@ if(DESKTOPREPLAY_BUILD_TESTS)
     # Exercise the actual QML controls without starting capture, registering
     # shortcuts, checking GitHub or touching the user's settings.
     add_executable(dr_video_ui_test tests/ui/VideoSettings.cpp
-        src/app/Application.cpp src/app/GameSources.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
+        src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/VideoCheck.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
         src/presentation/ThemeManager.cpp)
     target_link_libraries(dr_video_ui_test PRIVATE dr_capture Qt6::Widgets Qt6::Network
-        Qt6::Qml Qt6::Quick Qt6::QuickControls2 dwmapi)
+        Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia dwmapi)
     if(TARGET dr_encode)
         target_link_libraries(dr_video_ui_test PRIVATE dr_encode)
         target_compile_definitions(dr_video_ui_test PRIVATE DR_HAS_ENCODING=1)

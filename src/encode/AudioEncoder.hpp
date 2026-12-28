@@ -19,6 +19,7 @@ struct AudioStreamInfo {
     int sampleRate = 48000;
     int channels = 2;
     int sampleFormat = -1;
+    int frameSize = 0;
     int timeBaseNum = 1;
     int timeBaseDen = 48000;
     QByteArray extradata;

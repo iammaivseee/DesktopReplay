@@ -141,6 +141,7 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
         audioParameters->codec_type = AVMEDIA_TYPE_AUDIO;
         audioParameters->codec_id = static_cast<AVCodecID>(audioInfo.codecId);
         audioParameters->sample_rate = audioInfo.sampleRate;
+        audioParameters->frame_size = audioInfo.frameSize;
         audioParameters->format = audioInfo.sampleFormat;
         av_channel_layout_default(&audioParameters->ch_layout, audioInfo.channels);
         if (!copyExtradata(audioInfo.extradata, audioParameters)) {
