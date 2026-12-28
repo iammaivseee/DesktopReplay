@@ -2,6 +2,14 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Set start</source><translation>Отметить начало</translation></message>
+        <message><source>Set end</source><translation>Отметить конец</translation></message>
+        <message><source>Previous frame</source><translation>Предыдущий кадр</translation></message>
+        <message><source>Next frame</source><translation>Следующий кадр</translation></message>
+        <message><source>Playback volume</source><translation>Громкость плеера</translation></message>
+        <message><source>Exit full screen</source><translation>Выйти из полноэкранного режима</translation></message>
+        <message><source>Full screen</source><translation>На весь экран</translation></message>
+        <message><source>Mark the start and end at the playhead. Quick copies start at the preceding keyframe.</source><translation>Отметьте начало и конец на шкале. Быстрая копия начнётся с предыдущего ключевого кадра.</translation></message>
         <message><source>Preview unavailable. Press Play.</source><translation>Нет превью. Нажмите кнопку воспроизведения.</translation></message>
         <message><source>Change folder</source><translation>Сменить папку</translation></message>
         <message><source>Cannot save to this folder. Check access and try again.</source><translation>Не удалось сохранить в эту папку. Проверьте права доступа и повторите попытку.</translation></message>

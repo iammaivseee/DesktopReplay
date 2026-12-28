@@ -7,6 +7,19 @@ ApplicationWindow {
     id: window
     readonly property var t: themeManager.colors
     property string currentPage: "Overview"
+    property bool galleryFull: false
+    property bool wasMaximized: false
+    function toggleFull() {
+        if (galleryFull) {
+            galleryFull = false
+            if (wasMaximized) showMaximized()
+            else showNormal()
+        } else {
+            wasMaximized = window.visibility === Window.Maximized
+            galleryFull = true
+            showFullScreen()
+        }
+    }
 
     property string pendingPage: ""
     function pageDirty() {
@@ -390,6 +403,79 @@ ApplicationWindow {
             color: window.t.accentColor
             border.width: 1
             border.color: window.t.focusOutline
+        }
+    }
+
+    component PlayerButton: ToolButton {
+        id: glyph
+        required property string symbol
+        required property string label
+        property bool activated: false
+        implicitWidth: 32
+        implicitHeight: 32
+        padding: 5
+        Accessible.name: label
+        ToolTip.visible: hovered || activeFocus
+        ToolTip.delay: 450
+        ToolTip.text: label
+        opacity: enabled ? 1 : 0.4
+        background: Rectangle {
+            radius: 5
+            color: glyph.pressed || glyph.activated ? window.t.controlPressedBackground
+                : glyph.hovered ? window.t.controlHoverBackground : "transparent"
+            border.color: glyph.activeFocus ? window.t.accentColor : "transparent"
+        }
+        contentItem: Canvas {
+            property string shape: glyph.symbol
+            property color ink: glyph.activated ? window.t.accentColor : window.t.textPrimary
+            onShapeChanged: requestPaint()
+            onInkChanged: requestPaint()
+            onPaint: {
+                const c = getContext("2d")
+                c.reset()
+                c.scale(width / 24, height / 24)
+                c.lineWidth = 1.8; c.lineJoin = "round"; c.lineCap = "round"
+                c.strokeStyle = ink; c.fillStyle = ink
+                function line(a) {
+                    c.beginPath(); c.moveTo(a[0], a[1])
+                    for (let i=2; i<a.length; i+=2) c.lineTo(a[i],a[i+1])
+                    c.stroke()
+                }
+                function circle(x,y,r) { c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.stroke() }
+                switch (shape) {
+                case "play": line([6,4,19,12,6,20,6,4]); c.fill(); break
+                case "pause": c.fillRect(6,4,4,16); c.fillRect(14,4,4,16); break
+                case "prev": case "next":
+                    if (shape === "prev") { c.translate(24,0); c.scale(-1,1) }
+                    line([5,5,15,12,5,19,5,5]); line([18,5,18,19]); break
+                case "mute": case "sound":
+                    line([3,9,7,9,12,5,12,19,7,15,3,15,3,9])
+                    if (shape === "mute") { line([16,9,22,15]); line([22,9,16,15]) }
+                    else { for (const r of [5,9]) { c.beginPath(); c.arc(11,12,r,-0.75,0.75); c.stroke() } }
+                    break
+                case "full": case "small":
+                    for (let i=0;i<4;i++) {
+                        line(shape === "full" ? [4,10,4,4,10,4] : [4,10,10,10,10,4])
+                        c.translate(24,0); c.rotate(Math.PI/2)
+                    }
+                    break
+                case "in": case "out":
+                    if (shape === "out") { c.translate(24,0); c.scale(-1,1) }
+                    line([10,4,5,4,5,20,10,20]); line([20,12,9,12]); line([13,8,9,12,13,16]); break
+                case "reset": case "undo": case "redo":
+                    if (shape === "redo") { c.translate(24,0); c.scale(-1,1) }
+                    c.beginPath(); c.arc(12,12,8,-2.8,shape === "reset" ? 2.45 : 1.56); c.stroke()
+                    line([4,4,4,10,10,10]); break
+                case "cut":
+                    circle(6,6,3); circle(6,18,3); line([8,8,20,20]); line([8,16,20,4]); break
+                case "edit":
+                    line([4,4,4,20]); line([20,4,20,20]); line([4,8,20,8]); line([4,16,20,16]); line([12,4,12,20]); break
+                case "delete":
+                    line([3,6,21,6]); line([9,6,9,3,15,3,15,6]); line([6,6,7,20,17,20,18,6]); line([10,10,10,16]); line([14,10,14,16]); break
+                case "plus": line([5,12,19,12]); line([12,5,12,19]); break
+                case "minus": line([5,12,19,12]); break
+                }
+            }
         }
     }
 
@@ -1087,6 +1173,7 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
         Rectangle {
+            visible: !window.galleryFull
             Layout.preferredWidth: 190
             Layout.fillHeight: true
             color: t.navigationBackground
@@ -1176,6 +1263,24 @@ ApplicationWindow {
                     objectName: "galleryPage"
                     spacing: 12
                     property var selected: null
+                    readonly property bool shortcuts: !!selected && !editClip.visible && !searchClips.activeFocus
+                        && !(window.activeFocusItem instanceof TextInput) && !(window.activeFocusItem instanceof TextEdit)
+                        && !updateDialog.visible && !unsavedDialog.visible && !durationDialog.visible
+                    function togglePlay() { if (player.playing) player.pause(); else player.play() }
+                    function seek(ms) {
+                        showCover = false
+                        loadingCover = false
+                        app.library.cancelPoster()
+                        player.position = Math.max(0, Math.min(player.duration, Math.round(ms)))
+                    }
+                    function step(forward) {
+                        player.pause()
+                        app.library.stepFrame(selected.name, player.position, forward)
+                    }
+                    Shortcut { sequence: "Space"; enabled: gallery.shortcuts; onActivated: gallery.togglePlay() }
+                    Shortcut { sequence: "Left"; enabled: gallery.shortcuts; onActivated: gallery.seek(player.position-5000) }
+                    Shortcut { sequence: "Right"; enabled: gallery.shortcuts; onActivated: gallery.seek(player.position+5000) }
+                    Shortcut { sequence: "Escape"; enabled: window.galleryFull; onActivated: window.toggleFull() }
                     readonly property bool busy: app.library.progress >= 0
                     readonly property bool compact: width < 680
                     property int cutIn: 0
@@ -1206,6 +1311,7 @@ ApplicationWindow {
                     Component.onCompleted: app.library.refresh()
                     Connections {
                         target: app.library
+                        function onFrameAt(name, at) { if (gallery.selected && gallery.selected.name === name) gallery.seek(at) }
                         function onPosterReady(name, data) {
                             if (!gallery.selected || gallery.selected.name !== name) return
                             gallery.loadingCover = false
@@ -1222,6 +1328,7 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true
+                        visible: !window.galleryFull
                         Label { Layout.fillWidth: true; text: qsTr("Gallery"); color: window.t.textPrimary; font.pixelSize: 28; font.weight: Font.DemiBold }
                         ActionButton { text: qsTr("Refresh"); onClicked: app.library.refresh() }
                         ActionButton { text: qsTr("Open folder"); onClicked: app.openOutputFolder() }
@@ -1229,6 +1336,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         color: window.t.textSecondary
+                        visible: !window.galleryFull
                         text: app.outputDirectory
                         textFormat: Text.PlainText
                         elide: Text.ElideMiddle
@@ -1253,6 +1361,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: gallery.compact ? 10 : 18
                         ColumnLayout {
+                            visible: !window.galleryFull
                             Layout.preferredWidth: Math.min(320, gallery.width * 0.32)
                             Layout.maximumWidth: Layout.preferredWidth
                             Layout.fillHeight: true
@@ -1330,6 +1439,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
+                                visible: !window.galleryFull
                                 text: gallery.selected ? gallery.selected.name : qsTr("Preview")
                                 textFormat: Text.PlainText
                                 elide: Text.ElideMiddle
@@ -1363,6 +1473,7 @@ ApplicationWindow {
                                 color: gallery.selected ? "#101012" : window.t.surfaceBackground
                                 radius: 6
                                 border.color: window.t.borderColor
+                                TapHandler { enabled: !!gallery.selected; onDoubleTapped: window.toggleFull() }
                                 VideoOutput { id: preview; anchors.fill: parent; anchors.margins: 1 }
                                 Image {
                                     objectName: "posterImage"
@@ -1391,20 +1502,17 @@ ApplicationWindow {
                                 }
                             }
                             RowLayout {
-                                visible: !!gallery.selected
                                 Layout.fillWidth: true
-                                ActionButton {
-                                    text: player.playing ? qsTr("Pause") : qsTr("Play")
-                                    enabled: player.hasVideo
-                                    onClicked: player.playing ? player.pause() : player.play()
-                                }
+                                visible: !!gallery.selected
+                                spacing: 6
                                 ThemedSlider {
+                                    id: playhead
                                     Layout.fillWidth: true
-                                    Layout.minimumWidth: 30
+                                    Layout.minimumWidth: 20
                                     enabled: player.seekable
                                     from: 0; to: Math.max(1, player.duration)
                                     value: player.position
-                                    onMoved: { gallery.showCover = false; player.position = Math.round(value) }
+                                    onMoved: gallery.seek(value)
                                     Accessible.name: qsTr("Position")
                                 }
                                 Label {
@@ -1412,44 +1520,72 @@ ApplicationWindow {
                                     color: window.t.textSecondary
                                     font.pixelSize: gallery.compact ? 11 : 13
                                 }
-                                ActionButton {
-                                    text: sound.muted ? "×" : "♪"
-                                    Accessible.name: sound.muted ? qsTr("Unmute") : qsTr("Mute")
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: Accessible.name
-                                    onClicked: sound.muted = !sound.muted
+                            }
+                            RowLayout {
+                                visible: !!gallery.selected
+                                Layout.fillWidth: true
+                                spacing: 3
+                                PlayerButton { symbol: "prev"; label: qsTr("Previous frame"); enabled: player.seekable; onClicked: gallery.step(false) }
+                                PlayerButton {
+                                    objectName: "playClip"
+                                    symbol: player.playing ? "pause" : "play"
+                                    activated: true
+                                    label: player.playing ? qsTr("Pause") : qsTr("Play")
+                                    enabled: player.hasVideo
+                                    onClicked: gallery.togglePlay()
+                                }
+                                PlayerButton { symbol: "next"; label: qsTr("Next frame"); enabled: player.seekable; onClicked: gallery.step(true) }
+                                Item { Layout.fillWidth: true }
+                                PlayerButton {
+                                    symbol: sound.muted || !sound.volume ? "mute" : "sound"
+                                    label: sound.muted ? qsTr("Unmute") : qsTr("Mute")
+                                    onClicked: { if (!sound.volume) sound.volume = 0.6; sound.muted = !sound.muted }
+                                }
+                                ThemedSlider {
+                                    Layout.preferredWidth: gallery.compact ? 68 : 100
+                                    from: 0; to: 1; value: sound.volume
+                                    onMoved: { sound.volume = value; sound.muted = !value }
+                                    Accessible.name: qsTr("Playback volume")
+                                }
+                                PlayerButton {
+                                    symbol: window.galleryFull ? "small" : "full"
+                                    label: window.galleryFull ? qsTr("Exit full screen") : qsTr("Full screen")
+                                    onClicked: window.toggleFull()
                                 }
                             }
                             RowLayout {
-                                visible: !!gallery.selected && player.duration > 0
+                                visible: !window.galleryFull && !!gallery.selected && player.duration > 0
                                 Layout.fillWidth: true
-                                ActionButton {
-                                    text: qsTr("In") + "  " + gallery.clock(gallery.cutIn)
+                                spacing: 4
+                                PlayerButton {
+                                    symbol: "in"; label: qsTr("Set start")
                                     enabled: player.position < gallery.cutOut
                                     onClicked: gallery.cutIn = player.position
                                 }
-                                ActionButton {
-                                    text: qsTr("Out") + "  " + gallery.clock(gallery.cutOut)
+                                Label { text: gallery.clock(gallery.cutIn); color: window.t.textPrimary }
+                                PlayerButton {
+                                    symbol: "out"; label: qsTr("Set end")
                                     enabled: player.position > gallery.cutIn
                                     onClicked: gallery.cutOut = player.position
                                 }
+                                Label { text: gallery.clock(gallery.cutOut); color: window.t.textPrimary }
                                 Item { Layout.fillWidth: true }
-                                ActionButton {
-                                    text: qsTr("Reset")
+                                PlayerButton {
+                                    symbol: "reset"; label: qsTr("Reset")
                                     onClicked: { gallery.cutIn = 0; gallery.cutOut = player.duration }
                                 }
                             }
                             Label {
-                                visible: !!gallery.selected && player.duration > 0
+                                visible: !window.galleryFull && !!gallery.selected && player.duration > 0 && gallery.height >= 550
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 wrapMode: Text.Wrap
-                                text: qsTr("Set In and Out at the playhead. The copy starts at the preceding keyframe.")
+                                text: qsTr("Mark the start and end at the playhead. Quick copies start at the preceding keyframe.")
                                 color: window.t.textSecondary
                                 font.pixelSize: 12
                             }
                             RowLayout {
-                                visible: !!gallery.selected && player.audioTracks.length > 1
+                                visible: !window.galleryFull && !!gallery.selected && player.audioTracks.length > 1
                                 Layout.fillWidth: true
                                 Label { text: qsTr("Audio track"); color: window.t.textSecondary }
                                 ThemedComboBox {
@@ -1460,7 +1596,7 @@ ApplicationWindow {
                                 }
                             }
                             Flow {
-                                visible: !!gallery.selected
+                                visible: !window.galleryFull && !!gallery.selected
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: childrenRect.height
                                 spacing: 6

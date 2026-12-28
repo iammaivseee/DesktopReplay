@@ -38,10 +38,48 @@ static QProcess* mediaTool(QObject* parent, const QString& exe = "ffmpeg.exe")
 
 void ReplayLibrary::cancelPoster()
 {
+    if (m_step) {
+        auto* p = std::exchange(m_step, nullptr);
+        p->kill();
+        p->deleteLater();
+    }
     if (!m_poster) return;
     auto* old = std::exchange(m_poster, nullptr);
     old->kill();
     old->deleteLater();
+}
+
+void ReplayLibrary::stepFrame(const QString& name, qint64 at, bool forward)
+{
+    const auto path = resolve(name);
+    if (path.isEmpty() || at < 0 || m_step) return;
+    cancelPoster();
+    auto* p = m_step = mediaTool(this, "ffprobe.exe");
+    auto done = [this, p, name, at, forward] {
+        if (p != m_step) return;
+        m_step = nullptr;
+        p->deleteLater();
+        qint64 best = -1;
+        for (const auto& line : p->readAllStandardOutput().split('\n')) {
+            bool valid = false;
+            const auto time = line.trimmed().toDouble(&valid);
+            if (!valid || time < 0 || time > 86400) continue;
+            const qint64 ms = qRound64(time * 1000);
+            if (forward ? (ms > at && (best < 0 || ms < best)) : (ms < at && ms > best))
+                best = ms;
+        }
+        if (best >= 0) emit frameAt(name, best);
+    };
+    connect(p, &QProcess::finished, this, done);
+    connect(p, &QProcess::errorOccurred, this, [done](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) done();
+    });
+    QTimer::singleShot(5000, p, &QProcess::kill);
+    const auto interval = QString::number(std::max<qint64>(0, at - 1000)/1000.0, 'f', 3)
+        + "%" + QString::number((at + 3000)/1000.0, 'f', 3);
+    p->setArguments({"-v","error","-protocol_whitelist","file","-select_streams","v:0",
+        "-read_intervals",interval,"-show_entries","packet=pts_time","-of","csv=p=0",path});
+    p->start();
 }
 
 void ReplayLibrary::poster(const QString& name)

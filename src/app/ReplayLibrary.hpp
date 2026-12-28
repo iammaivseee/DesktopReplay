@@ -21,12 +21,14 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void poster(const QString& name);
     Q_INVOKABLE void cancelPoster();
+    Q_INVOKABLE void stepFrame(const QString& name, qint64 at, bool forward);
     Q_INVOKABLE bool renameClip(const QString& name, const QString& base);
     Q_INVOKABLE bool trashClip(const QString& name);
     Q_INVOKABLE bool trim(const QString& name, qint64 fromMs, qint64 toMs);
     Q_INVOKABLE void cancel();
 signals:
     void changed();
+    void frameAt(const QString& name, qint64 at);
     void posterReady(const QString& name, const QString& data);
     void progressChanged();
     void notice(const QString& text, bool ok);
@@ -35,6 +37,7 @@ private:
     bool reject(const QString& text);
     void extractPoster(const QString& path, bool skipBlack);
     QProcess* m_poster = nullptr;
+    QProcess* m_step = nullptr;
     QString m_path;
     QString m_root;
     QHash<QString, QFileInfo> m_files;

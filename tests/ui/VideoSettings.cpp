@@ -172,6 +172,12 @@ int main(int argc, char** argv)
         CHECK_UI(!frame.isNull() && frame.pixelColor(frame.width()/2, frame.height()/2).blue() > 70);
         CHECK_UI(!player->property("playing").toBool() && player->property("position").toInt() == 0);
         CHECK_UI(preview("initial-frame"));
+        CHECK_UI(window->findChild<QObject*>("playClip"));
+        CHECK_UI(QMetaObject::invokeMethod(gallery, "step", Q_ARG(QVariant, true)));
+        CHECK_UI(waitUntil([&]{ return player->property("position").toInt() >= 30; }));
+        CHECK_UI(player->property("position").toInt() <= 35);
+        CHECK_UI(QMetaObject::invokeMethod(gallery, "step", Q_ARG(QVariant, false)));
+        CHECK_UI(waitUntil([&]{ return player->property("position").toInt() == 0; }));
         CHECK_UI(QMetaObject::invokeMethod(player, "play"));
         CHECK_UI(waitUntil([&]{ return player->property("position").toInt() > 150; }));
         CHECK_UI(QMetaObject::invokeMethod(player, "pause"));
