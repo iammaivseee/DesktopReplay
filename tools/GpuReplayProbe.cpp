@@ -96,6 +96,8 @@ int main(int argc, char** argv) {
     config.bufferSeconds = stress ? 5 : 10;
     if (stress) config.memoryLimitBytes = 8 * 1024 * 1024;
     const bool cursor = !app.arguments().contains("--no-cursor");
+    const bool outside = app.arguments().contains("--cursor-outside");
+    const bool edge = app.arguments().contains("--cursor-edge");
     const bool pointerOnly = app.arguments().contains("--pointer-only") && !stress && cursor;
     QString error;
     if (app.arguments().contains("--desktop")) {
@@ -235,6 +237,8 @@ int main(int argc, char** argv) {
                 frame.texture = unsupported;
         }
         frame.cursorPosition.x = duplicates ? 80 : 80 + (i * 4) % 1600;
+        if (outside) frame.cursorPosition.x += 1920;
+        if (edge) frame.cursorPosition.x = (i / config.fps) % 2 ? 1936 : 1912;
         if (stress) {
             // Moving high-detail texture exercises bitrate, trimming and queueing.
             static std::vector<uint32_t> noise;
@@ -326,10 +330,11 @@ int main(int argc, char** argv) {
         std::printf("Partial frames=%llu\n", pipeline.partialFrames());
         if (!pipeline.partialFrames()) return 29;
     }
-    if (duplicates && engine.freshFrames() != initialFresh) return 30;
+    if ((duplicates || (outside && pointerOnly)) && engine.freshFrames() != initialFresh) return 30;
+    if (edge && pointerOnly && engine.freshFrames()-initialFresh < 3) return 32;
     if (pointerOnly) {
         std::printf("Cursor region copies=%llu\n", pipeline.cursorRegionCopies());
-        if (!pipeline.cursorRegionCopies()) return 21;
+        if (!outside && !edge && !pipeline.cursorRegionCopies()) return 21;
     }
     if (idle) {
         std::vector<dr::ReplayPacketPtr> frozen;

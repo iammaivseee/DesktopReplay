@@ -128,6 +128,13 @@ void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame
     }
     m_formatError.clear();
     m_lastFormat = desc.Format;
+    // A visible hardware pointer can be entirely outside this output. Treat
+    // that as hidden, but send the transition once to erase its old pixels.
+    if (captureCursor && frame.cursorVisible && !frame.cursorImage.isNull()) {
+        const auto topLeft = QPoint(frame.cursorPosition.x, frame.cursorPosition.y) - frame.cursorHotspot;
+        captureCursor = QRect(topLeft,frame.cursorImage.size()).intersects(
+            QRect(0,0,int(desc.Width),int(desc.Height)));
+    }
     if (!changed && desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT)
         return submitSdr(engine, frame, captureCursor);
     CaptureFrame normalized = frame;

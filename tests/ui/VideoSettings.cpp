@@ -18,22 +18,29 @@
 #include <QMediaPlayer>
 #include <QVideoSink>
 #include <QVideoFrame>
+#include <QAudioOutput>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#ifdef Q_OS_WIN
+#include "app/RecorderInstance.hpp"
+#endif
 #include <QElapsedTimer>
 #ifdef DR_HAS_ENCODING
 #include "replay/SnapshotExporter.hpp"
 #include "TestAudio.hpp"
 #include "TestMontage.hpp"
+#include "TestRecording.hpp"
 #endif
 #include <cstdio>
 
 #define CHECK_UI(expr) do { if (!(expr)) { std::fprintf(stderr, "Line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
-static QQuickItem* visualChild(QQuickItem* parent, const QString& name)
+static QQuickItem* visualChild(QQuickItem* parent, const QString& name, bool hidden = false)
 {
-    if (!parent || !parent->isVisible()) return nullptr;
+    if (!parent || (!hidden && !parent->isVisible())) return nullptr;
     if (parent->objectName() == name) return parent;
     for (auto* item : parent->childItems())
-        if (auto* match = visualChild(item, name)) return match;
+        if (auto* match = visualChild(item, name, hidden)) return match;
     return nullptr;
 }
 
@@ -41,8 +48,23 @@ int main(int argc, char** argv)
 {
     QApplication qt(argc, argv);
 #ifdef DR_HAS_ENCODING
+    if (qt.arguments().contains("--audio-modes")) return fixture::recordingModes();
     if (qt.arguments().contains("--bench-audio")) return fixture::benchmarkMixer();
     if (qt.arguments().contains("--montage")) return fixture::montage(qt.arguments().contains("--stress"));
+#endif
+#ifdef Q_OS_WIN
+    {
+        const auto key = QString("Local\\DesktopReplay.Test.%1").arg(qt.applicationPid()).toStdWString();
+        dr::RecorderInstance first(key.c_str()), second(key.c_str());
+        CHECK_UI(first.owner() && !second.owner());
+        bool activated = false;
+        first.listen(&qt,[&]{activated=true;});
+        CHECK_UI(second.activate());
+        QElapsedTimer clock;
+        clock.start();
+        while (!activated && clock.elapsed()<2000) qt.processEvents();
+        CHECK_UI(activated);
+    }
 #endif
     QQuickStyle::setStyle("Basic");
     const auto previews = qEnvironmentVariable("DR_UI_PREVIEWS");
@@ -255,6 +277,90 @@ int main(int argc, char** argv)
         auto* edit = qobject_cast<dr::Timeline*>(lib->editor());
         CHECK_UI(edit && waitUntil([&]{return edit->waves().size()==2 && !edit->strip().isEmpty();}));
         CHECK_UI(edit->names().last()=="Microphone" && edit->waves().first().toList().size()==1024);
+        auto* guide = window->findChild<QObject*>("editorGuide");
+        CHECK_UI(guide && guide->property("visible").toBool());
+        auto* next = window->findChild<QObject*>("nextHint");
+        CHECK_UI(next);
+        for (int step=0; step<4; ++step) {
+            CHECK_UI(guide->property("step").toInt()==step);
+            CHECK_UI(preview("hint-"+QString::number(step)));
+            CHECK_UI(QMetaObject::invokeMethod(next,"clicked"));
+            qt.processEvents();
+        }
+        CHECK_UI(waitUntil([&]{return !guide->property("visible").toBool();}));
+        CHECK_UI(!app.needsEditorGuide() && settings.load() && settings.settings().general.editorGuideSeen);
+        auto* quick = qobject_cast<QQuickWindow*>(window);
+        auto* panel = window->findChild<QObject*>("editorPanel");
+        auto* viewPort = window->findChild<QQuickItem*>("editorLanes");
+        auto* mouse = window->findChild<QQuickItem*>("timelineMouse");
+        CHECK_UI(panel && viewPort && mouse);
+        auto* micGain = visualChild(quick->contentItem(),"trackVolume1");
+        auto* systemGain = visualChild(quick->contentItem(),"trackVolume0");
+        CHECK_UI(micGain && systemGain);
+        auto* reader = visualChild(quick->contentItem(),"monitorReader1",true);
+        CHECK_UI(reader);
+        auto* aux = reader->findChild<QMediaPlayer*>("monitorPlayer1");
+        CHECK_UI(aux);
+        std::fprintf(stderr,"Monitor audio %d video %d, status %d\n",aux->activeAudioTrack(),aux->activeVideoTrack(),int(aux->mediaStatus()));
+        CHECK_UI(aux && waitUntil([&]{return aux->activeAudioTrack()==1 && aux->activeVideoTrack()==-1;}));
+        CHECK_UI(aux->audioOutput() && aux->audioOutput()->isMuted());
+        CHECK_UI(QMetaObject::invokeMethod(player,"play"));
+        CHECK_UI(waitUntil([&]{return aux->isPlaying();}));
+        CHECK_UI(QMetaObject::invokeMethod(player,"pause"));
+        CHECK_UI(waitUntil([&]{return !aux->isPlaying();}));
+        auto moveSlider = [&](QQuickItem* slider, int percent) {
+            slider->setProperty("value",percent);
+            return QMetaObject::invokeMethod(slider,"moved");
+        };
+        CHECK_UI(moveSlider(micGain,200) && moveSlider(systemGain,20));
+        CHECK_UI(edit->state()["gains"].toList()==QVariantList({20,200}));
+        CHECK_UI(qAbs(aux->audioOutput()->volume()-0.6)<0.001 && qAbs(sound->property("volume").toDouble()-0.06)<0.001);
+        CHECK_UI(preview("track-levels"));
+        QString gainExport;
+        const auto gainConnection = QObject::connect(edit,&dr::Timeline::rendered,[&](QUrl url,bool,QString) {gainExport=url.toLocalFile();});
+        CHECK_UI(edit->render(false,false,false,-1) && waitUntil([&]{return edit->progress()<0;}));
+        QObject::disconnect(gainConnection);
+        CHECK_UI(!gainExport.isEmpty());
+        const auto outGame = fixture::level(fixture::decode(gainExport,0),600);
+        const auto outMic = fixture::level(fixture::decode(gainExport,1),1000);
+        std::fprintf(stderr,"Track levels: %.5f, %.5f\n",outGame,outMic);
+        CHECK_UI(qAbs(outGame/fixture::level(system,600)-0.2)<0.01 && qAbs(outMic/fixture::level(mic,1000)-2)<0.03);
+        edit->undo(); edit->undo();
+        CHECK_UI(!edit->dirty());
+        const auto point = viewPort->mapToScene(QPointF(viewPort->width()/2,40));
+        QWheelEvent wheel(point,quick->mapToGlobal(point.toPoint()),{},QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QCoreApplication::sendEvent(quick,&wheel);
+        qt.processEvents();
+        CHECK_UI(panel->property("zoom").toDouble()>1);
+        auto sendMouse = [&](QEvent::Type type, QPointF pos, Qt::MouseButton which) {
+            QMouseEvent input(type,pos,pos,quick->mapToGlobal(pos.toPoint()),
+                type==QEvent::MouseMove ? Qt::NoButton : which,
+                type==QEvent::MouseButtonRelease ? Qt::NoButton : which, Qt::NoModifier);
+            QCoreApplication::sendEvent(quick,&input);
+            qt.processEvents();
+        };
+        const auto offset = viewPort->property("contentX").toDouble();
+        sendMouse(QEvent::MouseButtonPress,point,Qt::MiddleButton);
+        sendMouse(QEvent::MouseMove,point-QPointF(40,0),Qt::MiddleButton);
+        sendMouse(QEvent::MouseButtonRelease,point-QPointF(40,0),Qt::MiddleButton);
+        CHECK_UI(viewPort->property("contentX").toDouble()>offset+30);
+        CHECK_UI(QMetaObject::invokeMethod(panel,"zoomBy",Q_ARG(QVariant,0.5),Q_ARG(QVariant,0)));
+        CHECK_UI(edit->split(500) && edit->split(2200));
+        sendMouse(QEvent::MouseButtonPress,point,Qt::LeftButton);
+        sendMouse(QEvent::MouseButtonRelease,point,Qt::LeftButton);
+        CHECK_UI(panel->property("canRemove").toBool());
+        quick->requestActivate();
+        qt.processEvents();
+        QKeyEvent del(QEvent::KeyPress,Qt::Key_Delete,Qt::NoModifier);
+        QCoreApplication::sendEvent(quick,&del);
+        qt.processEvents();
+        CHECK_UI(edit->length()==edit->duration()-1700);
+        edit->undo(); edit->undo(); edit->undo();
+        CHECK_UI(!edit->dirty());
+        CHECK_UI(QMetaObject::invokeMethod(window->findChild<QObject*>("skipForward"),"clicked"));
+        CHECK_UI(player->property("position").toInt()>=2900);
+        CHECK_UI(QMetaObject::invokeMethod(window->findChild<QObject*>("skipBack"),"clicked"));
+        CHECK_UI(player->property("position").toInt()==0);
         CHECK_UI(edit->split(450) && !edit->split(450));
         CHECK_UI(edit->cut(1,400,900) && edit->cut(-1,1500,2000));
         CHECK_UI(!edit->cut(-1,0,edit->duration()) && edit->duration()-edit->length()==500);
@@ -333,7 +439,7 @@ int main(int argc, char** argv)
         CHECK_UI(!lib->trim(selected, 350, 1900));
         CHECK_UI(!app.setRecordingDirectory(destinations.path()));
         CHECK_UI(waitUntil([&]{ return lib->progress() < 0; }));
-        CHECK_UI(lib->clips().size() == 5);
+        CHECK_UI(lib->clips().size() == 6);
         CHECK_UI(QFileInfo::exists(src));
         auto* view = qobject_cast<QQuickWindow*>(window);
         view->resize(760,540);
@@ -342,7 +448,12 @@ int main(int argc, char** argv)
         view->resize(1000,720);
     }
 #endif
-    CHECK_UI(window->setProperty("currentPage", "Games"));
+    CHECK_UI(window->setProperty("currentPage", "Video"));
+    qt.processEvents();
+    auto* gamesTab = window->findChild<QObject*>("gamesTab");
+    CHECK_UI(gamesTab && gamesTab->property("visible").toBool());
+    CHECK_UI(QMetaObject::invokeMethod(gamesTab, "clicked"));
+    CHECK_UI(window->property("currentPage").toString() == "Games");
     qt.processEvents();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK_UI(!window->findChild<QObject*>("clipPlayer"));

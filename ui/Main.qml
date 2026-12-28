@@ -446,6 +446,12 @@ ApplicationWindow {
                 switch (shape) {
                 case "play": line([6,4,19,12,6,20,6,4]); c.fill(); break
                 case "pause": c.fillRect(6,4,4,16); c.fillRect(14,4,4,16); break
+                case "back15": case "forward15":
+                    c.save()
+                    if (shape === "forward15") { c.translate(24,0); c.scale(-1,1) }
+                    c.beginPath(); c.arc(12,13,9,-2.14,3.8); c.stroke()
+                    line([7,1,7,6,12,6]); c.restore()
+                    c.font = "bold 10px Segoe UI"; c.textAlign = "center"; c.fillText("15",12,17); break
                 case "prev": case "next":
                     if (shape === "prev") { c.translate(24,0); c.scale(-1,1) }
                     line([5,5,15,12,5,19,5,5]); line([18,5,18,19]); break
@@ -1203,12 +1209,11 @@ ApplicationWindow {
                         {id: "Overview", title: qsTr("Overview")},
                         {id: "Library", title: qsTr("Gallery")},
                         {id: "Video", title: qsTr("Video")},
-                        {id: "Games", title: qsTr("Games")},
                         {id: "Replay/Export", title: qsTr("Save replays")}, 
                         {id: "Replay/Buffer", title: qsTr("Replay buffer")},
                         {id: "Audio/System", title: qsTr("Audio")},
                         {id: "Settings/Hotkeys", title: qsTr("Hotkeys")},
-                        {id: "Settings/App", title: qsTr("Application")}
+                        {id: "Settings/App", title: qsTr("Settings")}
                     ]
                     ItemDelegate {
                         id: nav
@@ -1216,7 +1221,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         implicitHeight: window.height < 630 ? 35 : 42
                         text: modelData.title
-                        highlighted: window.currentPage === modelData.id
+                        highlighted: window.currentPage === modelData.id || (modelData.id === "Video" && window.currentPage === "Games")
                         contentItem: Text {
                             text: nav.text
                             color: window.t.textPrimary
@@ -1365,11 +1370,79 @@ ApplicationWindow {
                         Label { Layout.fillWidth: true; text: qsTr("Edited preview"); color: window.t.textPrimary }
                         ActionButton { text: qsTr("Back to editing"); prominent: true; onClicked: gallery.returnToSource() }
                     }
+                    function showGuide() {
+                        if (!montage.item || !gallery.sourceEdit) return
+                        player.pause()
+                        guide.step = 0
+                        guide.open()
+                    }
+                    Popup {
+                        id: guide
+                        objectName: "editorGuide"
+                        parent: gallery
+                        x: 0; y: 0; width: gallery.width; height: gallery.height
+                        modal: true; dim: false; focus: true; padding: 0
+                        closePolicy: Popup.CloseOnEscape
+                        property int step: 0
+                        readonly property var targetItem: !visible || !montage.item ? null :
+                            [previewPane, montage.item.timeline, montage.item.toolbar, projectBar][step]
+                        readonly property rect area: {
+                            if (!targetItem) return Qt.rect(0,0,1,1)
+                            const w = targetItem.width, h = targetItem.height
+                            const pt = targetItem.mapToItem(gallery,0,0)
+                            return Qt.rect(pt.x,pt.y,w,h)
+                        }
+                        onClosed: app.dismissEditorGuide()
+                        background: Rectangle { color: "#55000000" }
+                        contentItem: Item {
+                            Rectangle {
+                                x: guide.area.x-2; y: guide.area.y-2
+                                width: guide.area.width+4; height: guide.area.height+4
+                                border.width: 2; border.color: window.t.accentColor; radius: 8; color: "transparent"
+                            }
+                            Rectangle {
+                                width: Math.min(390,guide.width-24); height: hints.implicitHeight+30
+                                x: Math.max(8,Math.min(guide.width-width-8,guide.area.x+(guide.area.width-width)/2))
+                                y: guide.area.y>height+14 ? guide.area.y-height-10 : Math.min(guide.height-height-8,guide.area.y+guide.area.height+10)
+                                color: window.t.elevatedSurface; radius: 9
+                                border.color: window.t.borderColor
+                                ColumnLayout {
+                                    id: hints
+                                    anchors.fill: parent; anchors.margins: 15; spacing: 10
+                                    Label {
+                                        text: (guide.step+1)+" / 4    "+[qsTr("Playback"),qsTr("Timeline"),qsTr("Editing"),qsTr("Project and export")][guide.step]
+                                        color: window.t.textPrimary; font.weight: Font.DemiBold; font.pixelSize: 16
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                                        color: window.t.textPrimary
+                                        text: [qsTr("Space plays or pauses. The buttons next to Play jump 15 seconds. Adjust each track while listening."),
+                                            qsTr("Zoom with the wheel. Hold the middle button and drag to pan. Click a clip or drag over part of a track."),
+                                            qsTr("Split with the scissors. Delete cuts all tracks on the video row, silences an audio row or blanks video with Shift. Undo with Ctrl+Z."),
+                                            qsTr("Save a project to continue later. Preview the finished edit and export a copy. Use ? to see this guide again.")][guide.step]
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        ActionButton { text: qsTr("Skip"); visible: guide.step<3; onClicked: guide.close() }
+                                        Item { Layout.fillWidth: true }
+                                        ActionButton { text: qsTr("Back"); visible: guide.step>0; onClicked: --guide.step }
+                                        ActionButton {
+                                            objectName: "nextHint"
+                                            text: guide.step===3 ? qsTr("Done") : qsTr("Next"); prominent: true
+                                            onClicked: if (guide.step===3) guide.close(); else ++guide.step
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     function startEditing() {
                         player.pause()
                         feedback = ""
-                        if (app.library.openEditor(selected.name,player.duration,player.audioTracks.length))
+                        if (app.library.openEditor(selected.name,player.duration,player.audioTracks.length)) {
                             window.editing = true
+                            if (app.needsEditorGuide()) Qt.callLater(gallery.showGuide)
+                        }
                     }
                     function report(ok,msg) { success = ok; feedback = msg }
                     function project(save) {
@@ -1399,9 +1472,87 @@ ApplicationWindow {
                         }
                     }
                     property var selected: null
-                    readonly property bool shortcuts: !!selected && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
+                    readonly property bool shortcuts: !!selected && !guide.visible && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
                         && !(window.activeFocusItem instanceof TextInput) && !(window.activeFocusItem instanceof TextEdit)
                         && !updateDialog.visible && !unsavedDialog.visible && !durationDialog.visible
+                    property real masterVolume: 0.6
+                    property int listenTrack: -1
+                    readonly property bool sourceEdit: window.editing && !previewFile
+                    readonly property var editState: editor.state
+                    function monitorGain(i, at) {
+                        if (previewFile) return masterVolume
+                        if (!sourceEdit) return listenTrack < 0 || listenTrack === i ? masterVolume : 0
+                        const saved = editState
+                        if (!saved.gains || saved.mutes[i] || hiddenAt(i,at)) return 0
+                        const panel = montage.item
+                        const gain = panel && panel.dragTrack === i ? panel.dragGain : saved.gains[i]
+                        // Qt caps gain at unity. Leave 6 dB for the 200% setting while monitoring.
+                        return masterVolume * (gain === undefined ? 100 : gain) / 200
+                    }
+                    function hiddenAt(lane,at) {
+                        if (!sourceEdit) return false
+                        const edits = editState.cuts || []
+                        return edits.some(c => (c.target === lane || c.target === -1) && at >= c.a && at < c.b)
+                    }
+                    function skipRemoved() {
+                        if (!sourceEdit || !player.playing) return
+                        const point = player.position
+                        for (const cut of editState.cuts || []) {
+                            if (cut.target !== -1 || point < cut.a || point >= cut.b) continue
+                            if (cut.b >= editor.duration) { player.pause(); gallery.seek(0) }
+                            else gallery.seek(cut.b)
+                            break
+                        }
+                    }
+                    // The primary player owns video and track zero. Extra readers decode audio
+                    // only, follow its clock and are destroyed when leaving the gallery.
+                    Repeater {
+                        id: followers
+                        model: galleryLoader.showing && !gallery.previewFile && gallery.selected
+                               ? Math.max(0, Math.min(8,player.audioTracks.length)-1) : 0
+                        delegate: Item {
+                            id: follower
+                            objectName: "monitorReader"+stream
+                            required property int index
+                            readonly property int stream: index+1
+                            property bool ready: false
+                            visible: false
+                            Layout.preferredHeight: 0
+                            function sync(force) {
+                                if (!ready) return
+                                if (!player.playing && aux.playing) aux.pause()
+                                if (force || Math.abs(aux.position-player.position)>95)
+                                    aux.position = player.position
+                                if (player.playing && !aux.playing && player.position < aux.duration) aux.play()
+                            }
+                            MediaPlayer {
+                                id: aux
+                                objectName: "monitorPlayer"+follower.stream
+                                source: player.source
+                                audioOutput: AudioOutput {
+                                    objectName: "monitorOutput"+follower.stream
+                                    muted: sound.muted || !follower.ready
+                                    volume: gallery.monitorGain(follower.stream,player.position)
+                                }
+                                onSourceChanged: follower.ready = false
+                                onMediaStatusChanged: {
+                                    if (mediaStatus !== MediaPlayer.LoadedMedia || follower.ready) return
+                                    activeVideoTrack = -1
+                                    activeAudioTrack = follower.stream
+                                    follower.ready = activeAudioTrack === follower.stream
+                                    follower.sync(true)
+                                }
+                            }
+                            Connections {
+                                target: player
+                                function onPlayingChanged() { follower.sync(true) }
+                            }
+                            Timer {
+                                interval: 400; repeat: true; running: player.playing && follower.ready
+                                onTriggered: follower.sync(false)
+                            }
+                        }
+                    }
                     function togglePlay() { if (player.playing) player.pause(); else player.play() }
                     function seek(ms) {
                         showCover = false
@@ -1411,6 +1562,13 @@ ApplicationWindow {
                         app.library.cancelPoster()
                         if (player.playbackState === MediaPlayer.StoppedState) player.pause()
                         player.position = Math.max(0, Math.min(player.duration, Math.round(ms)))
+                        // Explicit seeks and ripple cuts must not wait for the drift timer.
+                        if (player.playing) {
+                            for (let i = 0; i < followers.count; ++i) {
+                                const reader = followers.itemAt(i)
+                                if (reader) reader.sync(true)
+                            }
+                        }
                     }
                     function step(forward) {
                         player.pause()
@@ -1455,6 +1613,7 @@ ApplicationWindow {
                         cover = ""
                         showCover = loadingCover = !!clip
                         player.stop()
+                        listenTrack = -1
                         selected = null
                         cutIn = 0
                         cutOut = 0
@@ -1513,7 +1672,7 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillHeight: true
                         Layout.fillWidth: true
-                        spacing: gallery.compact ? 10 : 18
+                        spacing: window.editing || gallery.compact ? 10 : 18
                         ColumnLayout {
                             visible: !window.editing && !window.galleryFull
                             Layout.preferredWidth: Math.min(320, gallery.width * 0.32)
@@ -1589,6 +1748,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.minimumWidth: 0
+                            id: previewPane
                             spacing: gallery.height < 550 ? 5 : 10
                             Label {
                                 Layout.fillWidth: true
@@ -1616,7 +1776,8 @@ ApplicationWindow {
                                     else gallery.still = ""
                                 }
                                 videoOutput: preview
-                                audioOutput: AudioOutput { id: sound; objectName: "playerSound"; volume: 0.6 }
+                                audioOutput: AudioOutput { id: sound; objectName: "playerSound"; volume: gallery.monitorGain(0,player.position) }
+                                onPositionChanged: gallery.skipRemoved()
                                 onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
                                 onPlayingChanged: if (playing) {
                                     gallery.showCover = false
@@ -1646,6 +1807,11 @@ ApplicationWindow {
                                     fillMode: Image.PreserveAspectFit
                                     cache: false
                                     source: gallery.showCover ? gallery.cover : gallery.still
+                                }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: gallery.hiddenAt(-2,player.position)
+                                    color: "black"
                                 }
                                 BusyIndicator { anchors.centerIn: parent; running: gallery.loadingCover && gallery.showCover }
                                 Label {
@@ -1689,7 +1855,7 @@ ApplicationWindow {
                                 visible: !!gallery.selected
                                 Layout.fillWidth: true
                                 spacing: 3
-                                PlayerButton { symbol: "prev"; label: qsTr("Previous frame"); enabled: player.seekable && !gallery.previewFile; onClicked: gallery.step(false) }
+                                PlayerButton { objectName: "skipBack"; symbol: "back15"; label: qsTr("Back 15 seconds"); enabled: player.seekable; onClicked: gallery.seek(player.position-15000) }
                                 PlayerButton {
                                     objectName: "playClip"
                                     symbol: player.playing ? "pause" : "play"
@@ -1698,17 +1864,17 @@ ApplicationWindow {
                                     enabled: player.hasVideo
                                     onClicked: gallery.togglePlay()
                                 }
-                                PlayerButton { symbol: "next"; label: qsTr("Next frame"); enabled: player.seekable && !gallery.previewFile; onClicked: gallery.step(true) }
+                                PlayerButton { objectName: "skipForward"; symbol: "forward15"; label: qsTr("Forward 15 seconds"); enabled: player.seekable; onClicked: gallery.seek(player.position+15000) }
                                 Item { Layout.fillWidth: true }
                                 PlayerButton {
-                                    symbol: sound.muted || !sound.volume ? "mute" : "sound"
+                                    symbol: sound.muted || !gallery.masterVolume ? "mute" : "sound"
                                     label: sound.muted ? qsTr("Unmute") : qsTr("Mute")
-                                    onClicked: { if (!sound.volume) sound.volume = 0.6; sound.muted = !sound.muted }
+                                    onClicked: { if (!gallery.masterVolume) gallery.masterVolume = 0.6; sound.muted = !sound.muted }
                                 }
                                 ThemedSlider {
                                     Layout.preferredWidth: gallery.compact ? 68 : 100
-                                    from: 0; to: 1; value: sound.volume
-                                    onMoved: { sound.volume = value; sound.muted = !value }
+                                    from: 0; to: 1; value: gallery.masterVolume
+                                    onMoved: { gallery.masterVolume = value; sound.muted = !value }
                                     Accessible.name: qsTr("Playback volume")
                                 }
                                 PlayerButton {
@@ -1754,9 +1920,9 @@ ApplicationWindow {
                                 Label { text: qsTr("Audio track"); color: window.t.textSecondary }
                                 ThemedComboBox {
                                     Layout.fillWidth: true
-                                    model: Array.from(player.audioTracks, (track, i) => qsTr("Track %1").arg(i + 1))
-                                    currentIndex: player.activeAudioTrack
-                                    onActivated: function(index) { player.activeAudioTrack = index }
+                                    model: [qsTr("All tracks")].concat(Array.from(player.audioTracks, (track,i) => qsTr("Track %1").arg(i+1)))
+                                    currentIndex: gallery.listenTrack+1
+                                    onActivated: function(index) { gallery.listenTrack = index-1 }
                                 }
                             }
                             Flow {
@@ -1785,6 +1951,53 @@ ApplicationWindow {
                                 ActionButton { text: qsTr("Delete"); onClicked: editClip.begin(true) }
                             }
                         }
+                        Rectangle {
+                            id: projectBar
+                            visible: gallery.sourceEdit && !window.galleryFull
+                            Layout.preferredWidth: gallery.width < 830 ? 184 : Math.min(290,gallery.width*0.25)
+                            Layout.fillHeight: true
+                            Layout.minimumHeight: 0
+                            radius: 8
+                            color: window.t.surfaceBackground
+                            border.color: window.t.borderColor
+                            ColumnLayout {
+                                anchors.fill: parent; anchors.margins: gallery.height<600 ? 8 : 14
+                                spacing: gallery.height<600 ? 4 : 8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label {
+                                        text: qsTr("Video editor") + (editor.dirty ? " *" : "")
+                                        font.pixelSize: 17; font.weight: Font.DemiBold
+                                        color: window.t.textPrimary
+                                        Layout.fillWidth: true
+                                    }
+                                    ActionButton {
+                                        text: "?"; Layout.preferredWidth: 32
+                                        Accessible.name: qsTr("Editor guide")
+                                        onClicked: gallery.showGuide()
+                                    }
+                                }
+                                Label {
+                                    visible: projectBar.height >= 300
+                                    text: gallery.selected ? gallery.selected.name : ""
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                                    textFormat: Text.PlainText; elide: Text.ElideMiddle
+                                    font.pixelSize: 12; color: window.t.textSecondary
+                                }
+                                Label {
+                                    visible: projectBar.height >= 260
+                                    text: qsTr("Result") + "   " + gallery.clock(editor.length)
+                                    color: window.t.textSecondary
+                                }
+                                Item { Layout.fillHeight: true }
+                                ActionButton { text: qsTr("Open project"); Layout.fillWidth: true; onClicked: gallery.project(false) }
+                                ActionButton { text: qsTr("Save project"); Layout.fillWidth: true; onClicked: gallery.project(true) }
+                                ActionButton { text: qsTr("Preview"); Layout.fillWidth: true; onClicked: gallery.renderEdit(true,-1) }
+                                ActionButton { text: qsTr("Export"); prominent: true; Layout.fillWidth: true; onClicked: exportDialog.open() }
+                                ActionButton { text: qsTr("Gallery"); Layout.fillWidth: true; onClicked: gallery.finishEditing() }
+                            }
+                            enabled: editor.progress < 0
+                        }
                     }
                     Loader {
                         id: montage
@@ -1796,13 +2009,17 @@ ApplicationWindow {
                         sourceComponent: ColumnLayout {
                             id: desk
                             objectName: "editorPanel"
+                            property int dragTrack: -1
+                            property int dragGain: 100
                             property int first: 0
                             property int last: 0
                             property int lane: -1
-                            property int zoom: 1
-                            readonly property int rowH: gallery.height < 575 ? 38 : 54
+                            property real zoom: 1
+                            readonly property var toolbar: cutTools
+                            readonly property var timeline: lanes
+                            readonly property int rowH: Math.min(130, Math.max(50, Math.floor((gallery.height*0.43-36)/Math.max(3,Math.min(rows,4)))))
                             readonly property int side: gallery.width < 850 ? 236 : 266
-                            readonly property var dataModel: editor.state
+                            readonly property var dataModel: gallery.editState
                             readonly property int dur: Math.max(1, editor.duration)
                             readonly property int rows: editor.names.length + 1
                             readonly property int low: Math.min(first,last)
@@ -1812,44 +2029,70 @@ ApplicationWindow {
                                 return n === "Microphone" ? qsTr("Microphone") : n === "System audio" ? (gallery.width<850 ? qsTr("System") : qsTr("System audio"))
                                        : (!n || n === "SoundHandler" ? qsTr("Track %1").arg(i+1) : n)
                             }
-                            function zoomBy(factor) {
-                                zoom = Math.max(1,Math.min(16,zoom*factor))
-                                Qt.callLater(function() {
-                                    lanes.contentX = Math.max(0,Math.min(lanes.contentWidth-lanes.width,player.position/dur*lanes.contentWidth-lanes.width/2))
-                                })
+                            function zoomBy(factor, x) {
+                                const anchor = x === undefined ? lanes.width/2 : Math.max(0, Math.min(lanes.width,x))
+                                const fraction = (lanes.contentX + anchor) / Math.max(1,lanes.contentWidth)
+                                zoom = Math.max(1,Math.min(32,zoom*factor))
+                                panTo(fraction*lanes.width*zoom-anchor)
+                            }
+                            function panTo(x) { lanes.contentX = Math.max(0,Math.min(lanes.width*(zoom-1),x)) }
+                            function fragmentAt(ms) {
+                                first = 0; last = dur
+                                for (const point of dataModel.splits) {
+                                    if (point <= ms) first = point
+                                    else { last = point; break }
+                                }
+                                for (const cut of dataModel.cuts) {
+                                    if (cut.target !== -1 && cut.target !== lane) continue
+                                    if (ms >= cut.a && ms < cut.b) { first = last = 0; return }
+                                    if (cut.b <= ms) first = Math.max(first,cut.b)
+                                    if (cut.a > ms) last = Math.min(last,cut.a)
+                                }
                             }
                             function removeRange() {
+                                if (high <= low) return
                                 if (editor.cut(lane,low,high)) { first = last = 0; gallery.feedback = "" }
                                 else gallery.report(false, qsTr("Select a different range. Keep at least one frame."))
                             }
-                            spacing: 5
+                            function divide() {
+                                if (editor.split(player.position)) { first = last = 0; gallery.feedback = "" }
+                            }
+                            readonly property bool canRemove: high>low && (lane!==-1 || high-low<dur)
+                            Shortcut {
+                                sequence: "Delete"
+                                enabled: montage.visible && montage.enabled && gallery.shortcuts && desk.canRemove
+                                onActivated: desk.removeRange()
+                            }
+                            Shortcut { sequence: "Ctrl+Z"; enabled: montage.visible && montage.enabled && gallery.shortcuts && editor.canUndo; onActivated: editor.undo() }
+                            Shortcut { sequence: "Ctrl+Y"; enabled: montage.visible && montage.enabled && gallery.shortcuts && editor.canRedo; onActivated: editor.redo() }
+                            spacing: 7
                             RowLayout {
+                                id: cutTools
+                                objectName: "cutTools"
                                 Layout.fillWidth: true
-                                spacing: 4
+                                spacing: 5
                                 PlayerButton { symbol: "undo"; label: qsTr("Undo"); enabled: editor.canUndo; onClicked: editor.undo() }
                                 PlayerButton { symbol: "redo"; label: qsTr("Redo"); enabled: editor.canRedo; onClicked: editor.redo() }
-                                PlayerButton { symbol: "cut"; label: qsTr("Split at cursor"); onClicked: editor.split(player.position) }
-                                PlayerButton { symbol: "in"; label: qsTr("Set selection start"); onClicked: desk.first = player.position }
-                                Label { text: gallery.clock(desk.low) + " – " + gallery.clock(desk.high); color: window.t.textPrimary; font.pixelSize: 12 }
-                                PlayerButton { symbol: "out"; label: qsTr("Set selection end"); onClicked: desk.last = player.position }
-                                ThemedComboBox {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 105
-                                    model: [qsTr("All tracks"),qsTr("Video only")].concat(Array.from(editor.names, (n,i) => desk.trackName(i)))
-                                    currentIndex: desk.lane === -1 ? 0 : desk.lane === -2 ? 1 : desk.lane + 2
-                                    onActivated: function(i) { desk.lane = i===0 ? -1 : i===1 ? -2 : i-2 }
+                                Rectangle { width: 1; height: 20; color: window.t.borderColor }
+                                PlayerButton { objectName: "splitHere"; symbol: "cut"; label: qsTr("Split at cursor"); onClicked: desk.divide() }
+                                PlayerButton {
+                                    objectName: "removeFragment"; symbol: "delete"
+                                    label: qsTr("Delete fragment (Delete)")
+                                    enabled: desk.canRemove; onClicked: desk.removeRange()
                                 }
-                                ActionButton {
-                                    text: desk.lane >= 0 ? qsTr("Silence") : desk.lane === -2 ? qsTr("Black out") : qsTr("Cut range")
-                                    enabled: desk.high > desk.low
-                                    onClicked: desk.removeRange()
+                                Label {
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                                    text: !desk.canRemove ? qsTr("Click a clip or drag across a track")
+                                          : (desk.lane===-1 ? qsTr("Cut range") : desk.lane===-2 ? qsTr("Black out") : qsTr("Silence")) + "  ·  " + gallery.clock(desk.high-desk.low)
+                                    color: window.t.textSecondary; elide: Text.ElideRight; font.pixelSize: 12
                                 }
                                 PlayerButton { symbol: "minus"; label: qsTr("Zoom out"); enabled: desk.zoom>1; onClicked: desk.zoomBy(0.5) }
-                                PlayerButton { symbol: "plus"; label: qsTr("Zoom in"); enabled: desk.zoom<16; onClicked: desk.zoomBy(2) }
+                                Label { text: Math.round(desk.zoom*100)+"%"; color: window.t.textSecondary; font.pixelSize: 12 }
+                                PlayerButton { symbol: "plus"; label: qsTr("Zoom in"); enabled: desk.zoom<32; onClicked: desk.zoomBy(2) }
                             }
                             Item {
                                 Layout.fillWidth: true
-                                implicitHeight: 24 + Math.min(3,desk.rows)*desk.rowH + 10
+                                implicitHeight: 24 + Math.min(4,desk.rows)*desk.rowH + 10
                                 clip: true
                                 Column {
                                     y: -lanes.contentY
@@ -1896,8 +2139,15 @@ ApplicationWindow {
                                                     Layout.preferredWidth: desk.side > 220 ? 74 : 52
                                                     Accessible.name: desk.trackName(track.index)
                                                     from: 0; to: 200; stepSize: 1; value: track.level
-                                                    onPressedChanged: if (!pressed) editor.audio(track.index,value,track.off)
-                                                    onMoved: if (!pressed) editor.audio(track.index,value,track.off)
+                                                    objectName: "trackVolume"+track.index
+                                                    onPressedChanged: {
+                                                        if (pressed) { desk.dragGain = value; desk.dragTrack = track.index }
+                                                        else { editor.audio(track.index,Math.round(value),track.off); desk.dragTrack = -1 }
+                                                    }
+                                                    onMoved: {
+                                                        if (pressed) desk.dragGain = Math.round(value)
+                                                        else editor.audio(track.index,Math.round(value),track.off)
+                                                    }
                                                 }
                                                 Label { text: Math.round(gain.value)+"%"; font.pixelSize: 11; color: window.t.textSecondary; Layout.preferredWidth: 32 }
                                             }
@@ -1906,6 +2156,7 @@ ApplicationWindow {
                                 }
                                 Flickable {
                                     id: lanes
+                                    objectName: "editorLanes"
                                     anchors.fill: parent; anchors.leftMargin: desk.side
                                     clip: true
                                     contentWidth: width*desk.zoom
@@ -1941,6 +2192,8 @@ ApplicationWindow {
                                                 anchors.fill: parent
                                                 canvasSize: Qt.size(1024,48)
                                                 canvasWindow: Qt.rect(0,0,1024,48)
+                                                property real factor: (desk.dragTrack === waveform.index ? desk.dragGain : desk.dataModel.gains[waveform.index])/100
+                                                onFactorChanged: requestPaint()
                                                 property var peaks: editor.waves[waveform.index] || []
                                                 onPeaksChanged: requestPaint()
                                                 onPaint: {
@@ -1948,7 +2201,7 @@ ApplicationWindow {
                                                     c.reset()
                                                     c.fillStyle = waveform.index%2 ? "#71debb" : "#83bdff"
                                                     for(let i=0;i<peaks.length;++i) {
-                                                        const h = Math.max(1,Math.round(peaks[i]*23))
+                                                        const h = Math.max(1,Math.min(23,Math.round(peaks[i]*23*factor)))
                                                         c.fillRect(i,24-h,1,2*h)
                                                     }
                                                 }
@@ -1976,10 +2229,11 @@ ApplicationWindow {
                                         }
                                     }
                                     Rectangle {
-                                        x: desk.low/desk.dur*lanes.contentWidth; y: 20
+                                        x: desk.low/desk.dur*lanes.contentWidth
+                                        y: 24+Math.max(0,desk.lane+1)*desk.rowH
                                         width: (desk.high-desk.low)/desk.dur*lanes.contentWidth
-                                        height: desk.rows*desk.rowH+4
-                                        visible: desk.high>desk.low
+                                        height: (desk.lane===-1 ? desk.rows : 1)*desk.rowH-2
+                                        visible: desk.canRemove
                                         color: "#443a98ff"; border.color: "#62b9ff"
                                     }
                                     Rectangle {
@@ -1987,32 +2241,51 @@ ApplicationWindow {
                                         color: window.t.accentColor
                                     }
                                     MouseArea {
+                                        id: timelineMouse
+                                        objectName: "timelineMouse"
                                         width: lanes.contentWidth; height: lanes.contentHeight-10
                                         preventStealing: true
+                                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                        property real dragX: 0
+                                        property real startOffset: 0
+                                        property bool moving: false
+                                        property bool dragged: false
+                                        cursorShape: moving ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                                         function ms(px) { return Math.max(0,Math.min(desk.dur,Math.round(px*desk.dur/width))) }
-                                        onPressed: function(e) { player.pause(); desk.first = desk.last = ms(e.x); gallery.seek(desk.first) }
-                                        onPositionChanged: function(e) { if (pressed) desk.last = ms(e.x) }
-                                        onReleased: function(e) { if (desk.high>desk.low) gallery.seek(desk.last) }
-                                        onDoubleClicked: function(e) {
-                                            const t = ms(e.x)
-                                            desk.first = 0; desk.last = desk.dur
-                                            for (const point of desk.dataModel.splits) {
-                                                if (point<=t) desk.first = point
-                                                else { desk.last = point; break }
-                                            }
+                                        onWheel: function(e) {
+                                            const d = e.angleDelta.y || e.pixelDelta.y
+                                            if (d) desk.zoomBy(Math.pow(1.25,d/120),e.x-lanes.contentX)
+                                            e.accepted = true
                                         }
+                                        onPressed: function(e) {
+                                            moving = e.button === Qt.MiddleButton
+                                            startOffset = lanes.contentX
+                                            dragX = e.x - startOffset
+                                            dragged = false
+                                            if (moving) return
+                                            player.pause()
+                                            gallery.seek(ms(e.x))
+                                            desk.first = desk.last = ms(e.x)
+                                            const row = Math.floor((e.y-24)/desk.rowH)
+                                            desk.lane = row>0 ? row-1 : (row===0 && (e.modifiers & Qt.ShiftModifier)) ? -2 : -1
+                                        }
+                                        onPositionChanged: function(e) {
+                                            if (!pressed) return
+                                            const delta = e.x-lanes.contentX-dragX
+                                            if (moving) { desk.panTo(startOffset-delta); return }
+                                            if (Math.abs(delta)>3) dragged = true
+                                            if (dragged) desk.last = ms(e.x)
+                                        }
+                                        onReleased: function(e) {
+                                            if (!moving) {
+                                                if (dragged) { desk.last = ms(e.x); gallery.seek(desk.last) }
+                                                else if (e.y>=24) desk.fragmentAt(ms(e.x))
+                                            }
+                                            moving = false
+                                        }
+                                        onCanceled: moving = false
                                     }
                                 }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                ActionButton { text: qsTr("Gallery"); onClicked: gallery.finishEditing() }
-                                ActionButton { text: qsTr("Open project"); onClicked: gallery.project(false) }
-                                ActionButton { text: qsTr("Save project") + (editor.dirty ? " *" : ""); onClicked: gallery.project(true) }
-                                Item { Layout.fillWidth: true }
-                                Label { text: (gallery.width<820 ? "" : qsTr("Result") + "   ") + gallery.clock(editor.length); color: window.t.textPrimary }
-                                ActionButton { text: qsTr("Preview"); onClicked: gallery.renderEdit(true,-1) }
-                                ActionButton { text: qsTr("Export"); prominent: true; onClicked: exportDialog.open() }
                             }
                         }
                     }
@@ -2106,10 +2379,10 @@ ApplicationWindow {
                     spacing: 18
                     Label {
                         text: window.currentPage === "Overview" ? qsTr("Overview")
-                              : window.currentPage === "Games" ? qsTr("Games and applications")
+                              : window.currentPage === "Games" ? qsTr("Video")
                               : window.currentPage === "Video" ? qsTr("Video")
                               : window.currentPage === "Replay/Export" ? qsTr("Save replays")
-                              : window.currentPage === "Replay/Buffer" ? qsTr("Replay buffer") : qsTr("Application")
+                              : window.currentPage === "Replay/Buffer" ? qsTr("Replay buffer") : qsTr("Settings")
                         color: t.textPrimary
                         font.pixelSize: 28
                         font.weight: Font.DemiBold
@@ -2124,6 +2397,19 @@ ApplicationWindow {
                               : qsTr("Appearance, version and diagnostics.")
                         color: t.textSecondary
                         wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        visible: window.currentPage === "Video" || window.currentPage === "Games"
+                        spacing: 6
+                        ActionButton {
+                            text: qsTr("Recording"); prominent: window.currentPage === "Video"
+                            onClicked: window.requestPage("Video")
+                        }
+                        ActionButton {
+                            objectName: "gamesTab"
+                            text: qsTr("Games and applications"); prominent: window.currentPage === "Games"
+                            onClicked: window.requestPage("Games")
+                        }
                     }
                     Panel {
                         id: gameSources
@@ -2408,7 +2694,7 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Monitor")
-                            description: app.sources.window !== 0 ? qsTr("Manage this source in Games.") : qsTr("Changing the monitor restarts capture and clears replay history.")
+                            description: app.sources.window !== 0 ? qsTr("Manage this source in Video → Games and applications.") : qsTr("Changing the monitor restarts capture and clears replay history.")
                             enabled: app.sources.window === 0
                             ThemedComboBox {
                                 model: app.videoMonitorNames
@@ -2889,7 +3175,7 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Output device")
-                            description: app.sources.mode ? qsTr("Manage this source in Games.") : qsTr("System default is resolved when capture starts")
+                            description: app.sources.mode ? qsTr("Manage this source in Video → Games and applications.") : qsTr("System default is resolved when capture starts")
                             enabled: app.sources.mode === 0
                             ThemedComboBox {
                                 width: 300
@@ -2971,8 +3257,7 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Input device")
-                            description: app.sources.mode ? qsTr("Manage this source in Games.") : qsTr("System default is resolved when capture starts")
-                            enabled: app.sources.mode === 0
+                            description: qsTr("System default is resolved when capture starts")
                             ThemedComboBox {
                                 width: 300
                                 model: app.audioInputNames

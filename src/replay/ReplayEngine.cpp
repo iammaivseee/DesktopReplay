@@ -20,7 +20,7 @@ extern "C" {
 
 namespace dr {
 
-ReplayEngine::ReplayEngine() = default;
+ReplayEngine::ReplayEngine(InputFactory factory) : m_inputFactory(std::move(factory)) {}
 
 ReplayEngine::~ReplayEngine()
 {
@@ -121,26 +121,16 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
         m_audioBuffer =
             std::make_unique<ReplayBuffer>(1, config.audioSampleRate, /*gopAligned=*/false);
 
-        AudioEncoderConfig audioConfig;
-        audioConfig.sampleRate = config.audioSampleRate;
-        audioConfig.channels = config.audioChannels;
-        audioConfig.bitrateKbps = config.audioBitrateKbps;
-        audioConfig.onPacket = [this](const AVPacket& packet) {
-            if (m_audioBuffer == nullptr) {
-                return;
-            }
-            m_audioBuffer->push(packet, m_clock.nsecsElapsed(), 1);
-            m_audioBuffer->trim(m_duration.load(), size_t{64} * 1024u * 1024u);
-        };
-
         QString audioError;
-        m_audioEncoder = AudioEncoder::create(audioConfig, &audioError);
+        m_audioNextPts = 0;
+        m_audioEncoder = makeAudioEncoder(*m_audioBuffer, &audioError);
         if (m_audioEncoder) {
             m_audioInfo = m_audioEncoder->streamInfo();
             m_audioMixer = std::make_unique<AudioMixer>(config.audioSampleRate, config.audioChannels);
             auto startInput = [this, &audioError](bool microphone) {
                 auto& capture = microphone ? m_microphoneCapture : m_audioCapture;
-                capture = std::make_unique<WasapiLoopback>();
+                capture = m_inputFactory ? m_inputFactory() : std::make_unique<WasapiLoopback>();
+                if (!capture) return;
                 AudioCaptureConfig inputConfig;
                 inputConfig.deviceId = microphone ? m_config.microphoneDeviceId : m_config.audioDeviceId;
                 inputConfig.microphone = microphone;
@@ -188,15 +178,12 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                 return false;
             }
             if (config.microphoneEnabled) startInput(true);
-            // A second AAC stream is only useful when both sources opened.
-            // The primary track stays system-only, the second is processed microphone.
-            if (!config.mergeAudio && m_audioCapture && m_microphoneCapture) {
+            // The video thread trims these buffers concurrently. Their addresses
+            // stay stable when we change the AAC layout without reopening WASAPI.
+            if (m_audioCapture && m_microphoneCapture)
                 m_micOnlyBuffer = std::make_unique<ReplayBuffer>(1, config.audioSampleRate, false);
-                audioConfig.onPacket = [this](const AVPacket& packet) {
-                    m_micOnlyBuffer->push(packet, m_clock.nsecsElapsed(), 1);
-                    m_micOnlyBuffer->trim(m_duration.load(), size_t{64} * 1024u * 1024u);
-                };
-                m_micOnlyEncoder = AudioEncoder::create(audioConfig, &audioError);
+            if (!config.mergeAudio && m_micOnlyBuffer) {
+                m_micOnlyEncoder = makeAudioEncoder(*m_micOnlyBuffer, &audioError);
                 if (!m_micOnlyEncoder) {
                     if (error) *error = audioError;
                     stop();
@@ -433,9 +420,60 @@ void ReplayEngine::submitFrame(const QImage& frame)
     m_cv.notify_one();
 }
 
+std::unique_ptr<AudioEncoder> ReplayEngine::makeAudioEncoder(ReplayBuffer& ring, QString* error)
+{
+    AudioEncoderConfig config;
+    config.sampleRate = m_config.audioSampleRate;
+    config.channels = m_config.audioChannels;
+    config.bitrateKbps = m_config.audioBitrateKbps;
+    config.onPacket = [this, &ring](const AVPacket& packet) {
+        ring.push(packet, m_clock.nsecsElapsed(), 1);
+        ring.trim(m_duration.load(), size_t{64} * 1024u * 1024u);
+    };
+    return AudioEncoder::create(config,error);
+}
+
+bool ReplayEngine::setMergeAudio(bool merge)
+{
+    if (m_config.mergeAudio == merge) return true;
+    if ((m_config.microphoneEnabled && !microphoneActive())
+        || (m_config.systemAudioEnabled && !audioActive())) return false;
+    if (!m_micOnlyBuffer) {
+        // With a single source the recording already has one AAC track.
+        m_config.mergeAudio = merge;
+        return true;
+    }
+    // Prepare everything first. A failed allocation must leave the live route intact.
+    QString error;
+    auto primary = makeAudioEncoder(*m_audioBuffer,&error);
+    auto voice = merge ? nullptr : makeAudioEncoder(*m_micOnlyBuffer,&error);
+    if (!primary || (!merge && !voice)) {
+        DR_LOG_WARN("Cannot change audio layout: {}", error.toStdString());
+        return false;
+    }
+    std::lock_guard exportLock(m_exportMutex);
+    m_audioStop.store(true);
+    if (m_audioThread.joinable()) m_audioThread.join();
+    // Closing an encoder may flush delayed AAC frames. Discard these before
+    // relabelling the primary stream so voice cannot leak into system-only saves.
+    m_audioEncoder.reset();
+    m_micOnlyEncoder.reset();
+    m_audioBuffer->clear();
+    m_micOnlyBuffer->clear();
+    m_buffer->clear();
+    m_audioEncoder = std::move(primary);
+    m_micOnlyEncoder = std::move(voice);
+    m_audioInfo = m_audioEncoder->streamInfo();
+    m_config.mergeAudio = merge;
+    m_audioStop.store(false);
+    m_audioThread = std::thread(&ReplayEngine::audioLoop,this);
+    DR_LOG_INFO("Audio layout changed in place: merged={}, samples={}",merge,m_config.audioSampleRate);
+    return true;
+}
+
 void ReplayEngine::audioLoop()
 {
-    int64_t nextPts = 0;
+    auto& nextPts = m_audioNextPts;
     const int block = std::max(1, m_config.audioSampleRate / 100);
     const bool denoise = m_microphoneCapture && m_config.noiseSuppression;
     const bool echo = m_microphoneCapture && m_audioCapture && m_config.echoCancellation;
@@ -620,10 +658,12 @@ bool ReplayEngine::saveSnapshot(double seconds, const QString& path, QString* er
 
     std::vector<ReplayPacketPtr> snapshot;
     VideoStreamInfo info;
-    if (!createSnapshot(seconds, &snapshot, &info, error)) {
+    std::vector<ReplayPacketPtr> audio, mic;
+    AudioStreamInfo audioInfo;
+    int64_t start = 0;
+    if (!createSnapshotWithAudio(seconds, &snapshot, &info, &audio, &audioInfo, &start, error, &mic))
         return false;
-    }
-    return exportSnapshotToMp4(snapshot, info, path, error);
+    return exportSnapshot(snapshot, info, audio, audioInfo, start, path, "mp4", error, mic);
 }
 
 bool ReplayEngine::createSnapshot(double seconds, std::vector<ReplayPacketPtr>* packets,

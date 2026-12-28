@@ -7,8 +7,28 @@ extern "C" {
 }
 #include <algorithm>
 #include <cmath>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace dr {
+
+// Remove non-finite device samples before the voice filters and AAC encoder.
+// An all-ones exponent denotes either infinity or NaN. Leave every finite bit intact.
+static void sanitize(std::vector<float>& samples)
+{
+    size_t i = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+    const auto exponent = _mm_set1_epi32(0x7f800000);
+    for (; i + 4 <= samples.size(); i += 4) {
+        const auto values = _mm_loadu_ps(samples.data()+i);
+        const auto bad = _mm_cmpeq_epi32(_mm_and_si128(_mm_castps_si128(values),exponent),exponent);
+        _mm_storeu_ps(samples.data()+i, _mm_andnot_ps(_mm_castsi128_ps(bad),values));
+    }
+#endif
+    for (; i < samples.size(); ++i)
+        if (!std::isfinite(samples[i])) samples[i] = 0.0f;
+}
 
 AudioMixer::AudioMixer(int sampleRate, int channels) : m_rate(sampleRate), m_channels(channels) {}
 AudioMixer::~AudioMixer()
@@ -141,8 +161,7 @@ void AudioMixer::readSeparate(int64_t startPts, int frames, Tracks& output)
     }
     m_readUntil = end;
     lock.unlock();
-    for (auto& track : output)
-        for (float& sample : track) sample = std::isfinite(sample) ? sample : 0.0f;
+    for (auto& track : output) sanitize(track);
 }
 
 } // namespace dr

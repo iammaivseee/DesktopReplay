@@ -47,6 +47,7 @@ struct GeneralSettings {
     bool startMinimized = true;
     bool closeToTray = true;
     bool autoEnableReplayBuffer = true;
+    bool editorGuideSeen = false;
 };
 
 struct ReplayBufferSettings {

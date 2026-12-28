@@ -24,12 +24,22 @@ using AudioDataCallback =
     std::function<void(const float* samples, int frames, int channels, int sampleRate,
                        int64_t captureTimeNs)>;
 
+// The recorder owns endpoints independently of its AAC output layout.
+class AudioInput {
+public:
+    virtual ~AudioInput() = default;
+    virtual bool start(const AudioCaptureConfig&, std::function<int64_t()>, AudioDataCallback, QString*) = 0;
+    virtual void stop() = 0;
+    virtual bool isRunning() const = 0;
+    virtual QString deviceName() const = 0;
+};
+
 // WASAPI loopback capture of the system render stream. Capture runs on its own
 // thread with COM initialised as MTA; the callback is invoked on that thread.
-class WasapiLoopback {
+class WasapiLoopback final : public AudioInput {
 public:
     WasapiLoopback();
-    ~WasapiLoopback();
+    ~WasapiLoopback() override;
 
     WasapiLoopback(const WasapiLoopback&) = delete;
     WasapiLoopback& operator=(const WasapiLoopback&) = delete;
@@ -37,11 +47,11 @@ public:
     // clockNs must be safe to call from the capture thread and return the same
     // monotonic origin as the video timeline.
     bool start(const AudioCaptureConfig& config, std::function<int64_t()> clockNs,
-               AudioDataCallback callback, QString* error);
-    void stop();
+               AudioDataCallback callback, QString* error) override;
+    void stop() override;
 
-    bool isRunning() const { return m_running.load(std::memory_order_relaxed); }
-    QString deviceName() const;
+    bool isRunning() const override { return m_running.load(std::memory_order_relaxed); }
+    QString deviceName() const override;
     QString lastError() const;
 
 private:

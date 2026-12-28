@@ -245,6 +245,7 @@ QJsonObject settingsToJson(const AppSettings& settings)
     general.insert(QStringLiteral("startMinimized"), settings.general.startMinimized);
     general.insert(QStringLiteral("closeToTray"), settings.general.closeToTray);
     general.insert(QStringLiteral("autoEnableReplayBuffer"), settings.general.autoEnableReplayBuffer);
+    general.insert(QStringLiteral("editorGuideSeen"), settings.general.editorGuideSeen);
     root.insert(QStringLiteral("general"), general);
 
     QJsonObject replayBuffer;
@@ -359,6 +360,7 @@ AppSettings settingsFromJson(const QJsonObject& root, QStringList* warnings)
         readBool(general, QLatin1StringView("startMinimized"), settings.general.startMinimized);
     settings.general.closeToTray =
         readBool(general, QLatin1StringView("closeToTray"), settings.general.closeToTray);
+    settings.general.editorGuideSeen = readBool(general, QLatin1StringView("editorGuideSeen"), false);
     settings.general.autoEnableReplayBuffer = readBool(general, QLatin1StringView("autoEnableReplayBuffer"),
                                                       settings.general.autoEnableReplayBuffer);
 

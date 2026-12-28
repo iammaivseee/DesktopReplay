@@ -2,6 +2,24 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Manage this source in Video → Games and applications.</source><translation>Источник настраивается в разделе «Видео → Игры и приложения».</translation></message>
+        <message><source>Back 15 seconds</source><translation>Назад на 15 секунд</translation></message>
+        <message><source>Forward 15 seconds</source><translation>Вперёд на 15 секунд</translation></message>
+        <message><source>Editor guide</source><translation>Подсказки по монтажу</translation></message>
+        <message><source>Delete fragment (Delete)</source><translation>Удалить фрагмент (Delete)</translation></message>
+        <message><source>Click a clip or drag across a track</source><translation>Нажмите на фрагмент или протяните мышью по дорожке</translation></message>
+        <message><source>Playback</source><translation>Просмотр</translation></message>
+        <message><source>Timeline</source><translation>Шкала времени</translation></message>
+        <message><source>Editing</source><translation>Монтаж</translation></message>
+        <message><source>Project and export</source><translation>Проект и экспорт</translation></message>
+        <message><source>Space plays or pauses. The buttons next to Play jump 15 seconds. Adjust each track while listening.</source><translation>Пробел запускает или ставит ролик на паузу. Кнопки по бокам перематывают на 15 секунд. Громкость каждой дорожки можно менять на ходу.</translation></message>
+        <message><source>Zoom with the wheel. Hold the middle button and drag to pan. Click a clip or drag over part of a track.</source><translation>Колесо меняет масштаб. Зажмите его и двигайте мышь для прокрутки. Нажмите на фрагмент или протяните мышью по части дорожки.</translation></message>
+        <message><source>Split with the scissors. Delete cuts all tracks on the video row, silences an audio row or blanks video with Shift. Undo with Ctrl+Z.</source><translation>Ножницы ставят разрез. На видео Delete вырезает участок на всех дорожках, на звуке — заглушает его. Выберите видео с Shift, чтобы убрать только картинку. Ctrl+Z отменяет действие.</translation></message>
+        <message><source>Save a project to continue later. Preview the finished edit and export a copy. Use ? to see this guide again.</source><translation>Сохраните проект, чтобы вернуться к монтажу. «Просмотр» покажет результат, «Экспорт» создаст отдельный файл. Для повтора подсказок нажмите «?».</translation></message>
+        <message><source>Skip</source><translation>Пропустить</translation></message>
+        <message><source>Next</source><translation>Далее</translation></message>
+        <message><source>Back</source><translation>Назад</translation></message>
+        <message><source>Recording</source><translation>Запись</translation></message>
         <message><source>Video editor</source><translation>Монтаж</translation></message>
         <message><source>System</source><translation>Система</translation></message>
         <message><source>Applies immediately to new audio. 200% adds up to 6 dB without clearing replay history.</source><translation>Действует сразу на новый звук. При 200% усиление до 6 дБ. История сохраняется.</translation></message>

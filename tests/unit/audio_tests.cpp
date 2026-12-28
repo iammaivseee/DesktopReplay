@@ -324,6 +324,16 @@ TEST(AudioMixerTest, PreservesGapsAndRejectsLateAudio)
     for (float value : output) EXPECT_FLOAT_EQ(value, 0.0f);
 }
 
+TEST(AudioMixerTest, RejectsNonFiniteSamplesInBlocksAndTails)
+{
+    dr::AudioMixer mixer(48000, 1);
+    const auto inf = std::numeric_limits<float>::infinity();
+    const float src[]{0.125f, -inf, 1.0f, std::numeric_limits<float>::quiet_NaN(), -0.003f, inf, 0.625f};
+    ASSERT_TRUE(mixer.push(1,src,7,1,48000,0,1.0f));
+    auto out = mixer.readSeparate(0,7);
+    EXPECT_EQ(out[1],(std::vector<float>{0.125f,0,1,0,-0.003f,0,0.625f}));
+}
+
 TEST(AudioMixerTest, SwitchesBackAndForthBetweenNativeAndResampledAudio)
 {
     dr::AudioMixer mixer(48000, 2);

@@ -18,13 +18,14 @@
 #include <atomic>
 #include <condition_variable>
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 namespace dr {
 
-class WasapiLoopback;
+class AudioInput;
 class AudioMixer;
 
 struct ReplayEngineConfig {
@@ -78,7 +79,8 @@ struct ReplayEngineConfig {
 // buffer. Nothing is written to disk until saveSnapshot() is called.
 class ReplayEngine {
 public:
-    ReplayEngine();
+    using InputFactory = std::function<std::unique_ptr<AudioInput>()>;
+    explicit ReplayEngine(InputFactory factory = {});
     ~ReplayEngine();
 
     ReplayEngine(const ReplayEngine&) = delete;
@@ -139,6 +141,7 @@ public:
     QString audioDeviceName() const;
     float microphoneLevel() const { return m_micLevel.exchange(0.0f); }
     void setMicrophoneVolume(int percent) { m_microphoneVolume.store(percent, std::memory_order_relaxed); }
+    bool setMergeAudio(bool merge);
     bool microphoneActive() const;
     // Devices opened for this session, even if later disconnected.
     bool talkActive() const { return m_talking.load(std::memory_order_relaxed); }
@@ -150,7 +153,9 @@ public:
 private:
     std::unique_ptr<VideoEncoder> makeVideoEncoder(ID3D11Device* device, QString* error);
     void workerLoop();
+    std::unique_ptr<AudioEncoder> makeAudioEncoder(ReplayBuffer& ring, QString* error);
     void audioLoop();
+    int64_t m_audioNextPts = 0;
 
     ReplayEngineConfig m_config;
     // Configured limit and pressure policy are owned by the application thread.
@@ -171,8 +176,9 @@ private:
     std::unique_ptr<AudioEncoder> m_audioEncoder;
     std::unique_ptr<ReplayBuffer> m_micOnlyBuffer;
     std::unique_ptr<AudioEncoder> m_micOnlyEncoder;
-    std::unique_ptr<WasapiLoopback> m_audioCapture;
-    std::unique_ptr<WasapiLoopback> m_microphoneCapture;
+    InputFactory m_inputFactory;
+    std::unique_ptr<AudioInput> m_audioCapture;
+    std::unique_ptr<AudioInput> m_microphoneCapture;
     std::unique_ptr<AudioMixer> m_audioMixer;
     std::thread m_audioThread;
     std::atomic<bool> m_audioStop{false};

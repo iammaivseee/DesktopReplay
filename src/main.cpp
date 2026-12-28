@@ -21,6 +21,7 @@
 #include <dwmapi.h>
 #include <windows.h>
 #include <wtsapi32.h>
+#include "app/RecorderInstance.hpp"
 #include <QAbstractNativeEventFilter>
 
 class SessionWatcher final : public QAbstractNativeEventFilter {
@@ -68,6 +69,14 @@ int main(int argc, char* argv[])
     qtApplication.setWindowIcon(QIcon(QStringLiteral(":/logo.png")));
     QCoreApplication::setApplicationVersion(QStringLiteral(DR_APP_VERSION));
 
+#ifdef Q_OS_WIN
+    dr::RecorderInstance instance(L"Local\\DesktopReplay.Recorder.8C44943A");
+    if (!instance.valid()) return EXIT_FAILURE;
+    if (!instance.owner()) {
+        if (!qtApplication.arguments().contains("--background")) instance.activate();
+        return EXIT_SUCCESS;
+    }
+#endif
     dr::logging::initialize(dr::logging::defaultDirectory());
     dr::logging::installQtMessageHandler();
 
@@ -127,6 +136,14 @@ int main(int argc, char* argv[])
     }
 
     auto* mainWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+#ifdef Q_OS_WIN
+    if (mainWindow) instance.listen(mainWindow, [mainWindow] {
+        if (mainWindow->visibility() == QWindow::Minimized) mainWindow->showNormal();
+        else mainWindow->show();
+        mainWindow->raise();
+        mainWindow->requestActivate();
+    });
+#endif
     if (mainWindow && trayAvailable) {
         // A hidden window should not retain its Qt Quick scene and render targets.
         mainWindow->setPersistentGraphics(false);

@@ -253,6 +253,8 @@ public:
     Q_INVOKABLE void openSettingsFolder();
     Q_INVOKABLE void openLogFolder();
     Q_INVOKABLE void openOutputFolder();
+    Q_INVOKABLE bool needsEditorGuide() const { return !m_settings.settings().general.editorGuideSeen; }
+    Q_INVOKABLE void dismissEditorGuide();
     Q_INVOKABLE bool setRecordingGain(int percent, bool persist);
     Q_INVOKABLE bool applyAudioSettings(int deviceIndex, bool enabled, int volume, int bitrateKbps,
                                         int inputIndex, bool microphoneEnabled, int microphoneVolume, bool mergeAudio, bool noiseSuppression, bool echoCancellation);

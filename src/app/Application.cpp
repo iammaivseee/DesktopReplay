@@ -608,6 +608,15 @@ int Application::audioBitrateKbps() const
     return m_settings.settings().audio.bitrateKbps;
 }
 
+void Application::dismissEditorGuide()
+{
+    if (!needsEditorGuide()) return;
+    auto settings = m_settings.settings();
+    settings.general.editorGuideSeen = true;
+    m_settings.setSettings(settings);
+    if (!m_settings.save()) DR_LOG_WARN("Could not save editor guide preference");
+}
+
 // A gain change never applies pending device/codec choices or resets the ring.
 // Drag events update only the atomic value read by the audio thread.
 bool Application::setRecordingGain(int percent, bool persist)
@@ -674,13 +683,22 @@ bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, 
 #ifdef DR_HAS_ENCODING
     auto volumeOnly = previous.audio;
     volumeOnly.microphoneVolume = audio.microphoneVolume;
+    volumeOnly.mergeAudio = audio.mergeAudio;
     const bool needsRestart = audio != volumeOnly;
-    if (!needsRestart && m_replay) m_replay->setMicrophoneVolume(audio.microphoneVolume);
-    const bool restartOk = !needsRestart || !replayActive() || restartRecording();
+    const bool layoutChanged = audio.mergeAudio != previous.audio.mergeAudio;
+    const bool layoutOk = needsRestart || !layoutChanged || !replayActive()
+        || m_replay->setMergeAudio(audio.mergeAudio);
+    if (layoutOk && !needsRestart && m_replay) m_replay->setMicrophoneVolume(audio.microphoneVolume);
+    // A running video engine does not guarantee that WASAPI reopened the mic.
+    // Do not acknowledge a change to the recording mix if it lost an input.
+    const bool restartingAudio = needsRestart && replayActive();
+    const bool restartOk = layoutOk && (!restartingAudio || (restartRecording()
+        && (!audio.microphoneEnabled || microphoneActive())
+        && (!audio.systemAudioEnabled || audioActive())));
     if (!restartOk) {
         m_settings.setSettings(previous);
         if (!m_settings.save()) DR_LOG_WARN("Could not restore audio settings");
-        if (!restartRecording()) DR_LOG_WARN("Previous audio configuration could not restart");
+        if (restartingAudio && !restartRecording()) DR_LOG_WARN("Previous audio configuration could not restart");
     }
 #endif
 
