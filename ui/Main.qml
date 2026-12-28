@@ -1405,8 +1405,11 @@ ApplicationWindow {
                     function togglePlay() { if (player.playing) player.pause(); else player.play() }
                     function seek(ms) {
                         showCover = false
+                        still = ""
                         loadingCover = false
+                        if (!player.playing) holdFrame.restart()
                         app.library.cancelPoster()
+                        if (player.playbackState === MediaPlayer.StoppedState) player.pause()
                         player.position = Math.max(0, Math.min(player.duration, Math.round(ms)))
                     }
                     function step(forward) {
@@ -1431,6 +1434,18 @@ ApplicationWindow {
                     property bool showCover: false
                     property bool loadingCover: false
                     property string cover: ""
+                    property string still: ""
+                    Timer {
+                        id: holdFrame
+                        interval: 65
+                        onTriggered: if (!player.playing && !gallery.showCover && galleryLoader.showing)
+                            gallery.still = app.library.pausedFrame(player)
+                    }
+                    Connections {
+                        target: preview.videoSink
+                        enabled: !player.playing && !gallery.showCover && galleryLoader.showing
+                        function onVideoFrameChanged() { holdFrame.restart() }
+                    }
                     Component.onDestruction: {
                         app.library.cancelPoster()
                         if (window.editing) { editor.close(); window.editing = false }
@@ -1595,6 +1610,11 @@ ApplicationWindow {
                                     if (gallery.previewFile) play()
                                     else if (gallery.resumePending) { gallery.resumePending = false; gallery.seek(gallery.resumeMs) }
                                 }
+                                onSourceChanged: gallery.still = ""
+                                onPlaybackStateChanged: {
+                                    if (playbackState === MediaPlayer.PausedState) holdFrame.restart()
+                                    else gallery.still = ""
+                                }
                                 videoOutput: preview
                                 audioOutput: AudioOutput { id: sound; objectName: "playerSound"; volume: 0.6 }
                                 onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
@@ -1621,11 +1641,11 @@ ApplicationWindow {
                                 VideoOutput { id: preview; anchors.fill: parent; anchors.margins: 1 }
                                 Image {
                                     objectName: "posterImage"
-                                    visible: gallery.showCover
+                                    visible: gallery.showCover || (!player.playing && !!gallery.still)
                                     anchors.fill: parent; anchors.margins: 1
                                     fillMode: Image.PreserveAspectFit
                                     cache: false
-                                    source: gallery.cover
+                                    source: gallery.showCover ? gallery.cover : gallery.still
                                 }
                                 BusyIndicator { anchors.centerIn: parent; running: gallery.loadingCover && gallery.showCover }
                                 Label {
@@ -1756,7 +1776,7 @@ ApplicationWindow {
                                     }
                                 }
                                 ActionButton {
-                                    text: qsTr("Edit")
+                                    text: qsTr("Video editor")
                                     objectName: "openEditor"
                                     enabled: player.hasVideo && player.duration > 0
                                     onClicked: gallery.startEditing()
@@ -1789,7 +1809,7 @@ ApplicationWindow {
                             readonly property int high: Math.max(first,last)
                             function trackName(i) {
                                 const n = editor.names[i]
-                                return n === "Microphone" ? qsTr("Microphone") : n === "System audio" ? qsTr("System audio")
+                                return n === "Microphone" ? qsTr("Microphone") : n === "System audio" ? (gallery.width<850 ? qsTr("System") : qsTr("System audio"))
                                        : (!n || n === "SoundHandler" ? qsTr("Track %1").arg(i+1) : n)
                             }
                             function zoomBy(factor) {

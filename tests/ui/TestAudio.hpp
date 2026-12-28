@@ -4,8 +4,33 @@
 #include <QProcess>
 #include <QCoreApplication>
 #include <cmath>
+#include <QElapsedTimer>
+#include <cstdio>
 
 namespace fixture {
+// Replays a fixed sequence without sleeping or opening WASAPI endpoints.
+inline int benchmarkMixer()
+{
+    for (int rate : {48000,44100}) {
+        dr::AudioMixer mixer(48000,2);
+        dr::AudioMixer::Tracks tracks;
+        std::vector<float> a(960), b(rate/100*2);
+        for (size_t i=0; i<a.size(); ++i) a[i] = float(i%37)*0.0007f;
+        for (size_t i=0; i<b.size(); ++i) b[i] = float(i%29)*0.0005f;
+        QElapsedTimer clock;
+        clock.start();
+        double sum = 0;
+        for (int n=0; n<150000; ++n) {
+            if (!mixer.push(0,a.data(),480,2,48000,n*480,1.0f)
+                || !mixer.push(1,b.data(),rate/100,2,rate,n*480,n%71 ? 1.f : 0.f)) return 1;
+            mixer.readSeparate((n-1)*480,480,tracks);
+            sum += tracks[0][n%960] + tracks[1][n%960];
+        }
+        std::printf("mixer %d Hz: %lld ms, checksum %.9f\n",rate,clock.elapsed(),sum);
+    }
+    return 0;
+}
+
 // Both generated signals stay in the temporary files. Playback in the harness is muted.
 inline bool movie(const QString& path, const std::vector<dr::ReplayPacketPtr>& video,
                   const dr::VideoStreamInfo& info, bool separate, int gain)

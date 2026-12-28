@@ -88,7 +88,7 @@ QStringList Timeline::arguments(bool preview, bool mix, bool mkv, int solo) cons
         maps << "-map" << "[mix]";
         codecs << "-c:a" << "aac" << "-b:a" << "192k";
     }
-    QStringList args{"-nostdin","-n","-v","error","-nostats","-progress","pipe:1","-threads","2",
+    QStringList args{"-nostdin","-n","-v","error","-nostats","-progress","pipe:1","-threads","1",
                      "-filter_complex_threads","1","-protocol_whitelist","file","-i",m_file.absoluteFilePath()};
     if (!graph.isEmpty()) args << "-filter_complex" << graph.join(';');
     args << maps << codecs << "-t" << seconds(length()) << "-f" << (mkv ? "matroska" : "mp4");

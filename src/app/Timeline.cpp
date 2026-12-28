@@ -211,25 +211,27 @@ void Timeline::scan(int track)
         args << "-i" << m_file.absoluteFilePath();
         if (track == -1) {
             args << "-map" << "0:v:0" << "-vf"
-                 << QString("scale=120:68,fps=8000/%1:round=up,tpad=stop_mode=clone:stop=8,tile=8x1").arg(m_duration)
+                 << QString("scale=120:68:out_range=full,format=yuvj420p,fps=8000/%1:round=up,tpad=stop_mode=clone:stop=8,tile=8x1").arg(m_duration)
                  << "-frames:v" << "1" << "-c:v" << "mjpeg" << "-f" << "image2pipe" << "pipe:1";
         } else {
             args << "-map" << ("0:a:" + QString::number(track)) << "-ac" << "1" << "-ar" << "8000"
                  << "-f" << "s16le" << "pipe:1";
         }
     }
-    auto drain = [this, p, track, offset = qint64(0), peaks = QList<int>(bins, 0), odd = QByteArray()]() mutable {
+    // Share one accumulator between process callbacks without detaching a
+    // QVariant-backed list for every incoming chunk.
+    auto peaks = std::make_shared<QList<int>>(bins,0);
+    auto drain = [this, p, track, offset = qint64(0), peaks, odd = QByteArray()]() mutable {
         if (p != m_scan || track < 0) return;
         const QByteArray raw = odd + p->readAllStandardOutput();
         odd = raw.right(raw.size() % 2);
         for (qsizetype i = 0; i + 1 < raw.size(); i += 2, ++offset) {
             const int j = int(offset * bins / (8LL * m_duration));
-            if (j < bins) peaks[j] = qMax(peaks[j], qAbs(int(qFromLittleEndian<qint16>(raw.data()+i))));
+            if (j >= 0 && j < bins) (*peaks)[j] = qMax((*peaks)[j], qAbs(int(qFromLittleEndian<qint16>(raw.data()+i))));
         }
-        p->setProperty("peaks", QVariant::fromValue(peaks));
     };
     if (track >= 0) connect(p, &QProcess::readyReadStandardOutput, this, drain);
-    auto done = [this,p,track] {
+    auto done = [this,p,track,peaks] {
         if (p != m_scan) return;
         m_scan = nullptr;
         p->deleteLater();
@@ -244,8 +246,7 @@ void Timeline::scan(int track)
             if (!jpeg.isEmpty()) m_strip = "data:image/jpeg;base64," + QString::fromLatin1(jpeg.toBase64());
         } else {
             QVariantList row;
-            const auto peaks = p->property("peaks").value<QList<int>>();
-            for (int peak : peaks) row.append(qSqrt(peak / 32768.0));
+            for (int peak : *peaks) row.append(qSqrt(peak / 32768.0));
             m_waves.append(QVariant(row));
         }
         emit scanned();

@@ -2,6 +2,10 @@
 #include <QDir>
 #include <QCoreApplication>
 #include <QTimer>
+#include <QMediaPlayer>
+#include <QVideoFrame>
+#include <QVideoSink>
+#include <QBuffer>
 #include "app/MediaTool.hpp"
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -30,6 +34,22 @@ bool ReplayLibrary::openEditor(const QString& name, int ms, int tracks)
     if (path.isEmpty() || !m_editor.open(path, ms, tracks, m_reserve))
         return reject(tr("Check the selected file and time range."));
     return true;
+}
+
+QString ReplayLibrary::pausedFrame(QObject* object) const
+{
+    // A paused Qt VideoOutput can lose its texture on layout or backend changes.
+    // Reuse the sink's decoded image once after a seek, never in the play loop.
+    auto* player = qobject_cast<QMediaPlayer*>(object);
+    if (!player || player->isPlaying() || !player->videoSink()) return {};
+    const auto frame = player->videoSink()->videoFrame();
+    if (!frame.isValid()) return {};
+    auto image = frame.toImage();
+    if (image.width() > 1280 || image.height() > 720)
+        image = image.scaled(1280,720,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+    QBuffer jpeg;
+    if (image.isNull() || !jpeg.open(QIODevice::WriteOnly) || !image.save(&jpeg,"JPEG",90)) return {};
+    return "data:image/jpeg;base64," + QString::fromLatin1(jpeg.data().toBase64());
 }
 
 void ReplayLibrary::cancelPoster()
@@ -94,7 +114,7 @@ void ReplayLibrary::extractPoster(const QString& path, bool skipBlack)
         m_poster = nullptr;
         p->deleteLater();
         const auto data = p->readAllStandardOutput();
-        if (data.isEmpty() && skipBlack && p->exitStatus() == QProcess::NormalExit && !p->exitCode())
+        if (data.isEmpty() && skipBlack && p->exitStatus() == QProcess::NormalExit)
             return extractPoster(path, false);
         emit posterReady(QFileInfo(path).fileName(), data.isEmpty() ? QString()
             : QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(data.toBase64()));
@@ -104,7 +124,7 @@ void ReplayLibrary::extractPoster(const QString& path, bool skipBlack)
         if (e == QProcess::FailedToStart) finish();
     });
     QTimer::singleShot(10000, p, &QProcess::kill);
-    QString vf = "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2";
+    QString vf = "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2:out_range=full,format=yuvj420p";
     if (skipBlack) vf += ",blackframe=amount=0:threshold=28,metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less";
     p->setArguments({"-nostdin","-v","error","-threads","2","-filter_threads","1","-protocol_whitelist","file",
         "-t","1","-i",path,"-map","0:v:0","-an","-vf",vf,"-frames:v","1","-q:v","3","-threads","1",

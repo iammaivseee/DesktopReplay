@@ -25,6 +25,7 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void poster(const QString& name);
     Q_INVOKABLE void cancelPoster();
+    Q_INVOKABLE QString pausedFrame(QObject* player) const;
     Q_INVOKABLE void stepFrame(const QString& name, qint64 at, bool forward);
     Q_INVOKABLE bool renameClip(const QString& name, const QString& base);
     Q_INVOKABLE bool trashClip(const QString& name);

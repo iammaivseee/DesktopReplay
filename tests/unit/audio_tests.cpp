@@ -324,6 +324,24 @@ TEST(AudioMixerTest, PreservesGapsAndRejectsLateAudio)
     for (float value : output) EXPECT_FLOAT_EQ(value, 0.0f);
 }
 
+TEST(AudioMixerTest, SwitchesBackAndForthBetweenNativeAndResampledAudio)
+{
+    dr::AudioMixer mixer(48000, 2);
+    std::vector<float> mono(441, 0.3f);
+    std::vector<float> stereo(960);
+    for (size_t i=0; i<stereo.size(); ++i) stereo[i] = i%2 ? -0.5f : 0.25f;
+    for (int cycle=0; cycle<3; ++cycle) {
+        const int base = cycle*960;
+        ASSERT_TRUE(mixer.push(1,mono.data(),441,1,44100,base,1.f));
+        ASSERT_TRUE(mixer.push(1,stereo.data(),480,2,48000,base+480,0.5f));
+        const auto output = mixer.readSeparate(base,960);
+        EXPECT_GT(output[1][140],0.1f);
+        EXPECT_FLOAT_EQ(output[1][140],output[1][141]);
+        for (size_t i=0; i<stereo.size(); ++i)
+            ASSERT_FLOAT_EQ(output[1][960+i],stereo[i]*0.5f);
+    }
+}
+
 TEST(AudioMixerTest, ResamplesMonoMicrophoneToStereo)
 {
     dr::AudioMixer mixer(48000, 2);

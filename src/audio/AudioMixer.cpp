@@ -29,18 +29,23 @@ bool AudioMixer::push(int source, const float* samples, int frames, int channels
         input.anchored = false;
         return true;
     }
-    if (!input.resampler || input.rate != sampleRate || input.channels != channels) {
+    // WASAPI commonly delivers exactly the interleaved float format we store.
+    // In that case there is no rate conversion, delay or channel remapping.
+    const bool direct = channels == m_channels && sampleRate == m_rate;
+    if (input.rate != sampleRate || input.channels != channels || (!direct && !input.resampler)) {
         swr_free(&input.resampler);
-        AVChannelLayout inLayout{}, outLayout{};
-        av_channel_layout_default(&inLayout, channels);
-        av_channel_layout_default(&outLayout, m_channels);
-        const int result = swr_alloc_set_opts2(&input.resampler, &outLayout, AV_SAMPLE_FMT_FLT,
-            m_rate, &inLayout, AV_SAMPLE_FMT_FLT, sampleRate, 0, nullptr);
-        av_channel_layout_uninit(&inLayout);
-        av_channel_layout_uninit(&outLayout);
-        if (result < 0 || swr_init(input.resampler) < 0) {
-            swr_free(&input.resampler);
-            return false;
+        if (!direct) {
+            AVChannelLayout inLayout{}, outLayout{};
+            av_channel_layout_default(&inLayout, channels);
+            av_channel_layout_default(&outLayout, m_channels);
+            const int result = swr_alloc_set_opts2(&input.resampler, &outLayout, AV_SAMPLE_FMT_FLT,
+                m_rate, &inLayout, AV_SAMPLE_FMT_FLT, sampleRate, 0, nullptr);
+            av_channel_layout_uninit(&inLayout);
+            av_channel_layout_uninit(&outLayout);
+            if (result < 0 || swr_init(input.resampler) < 0) {
+                swr_free(&input.resampler);
+                return false;
+            }
         }
         input.rate = sampleRate;
         input.channels = channels;
@@ -51,22 +56,29 @@ bool AudioMixer::push(int source, const float* samples, int frames, int channels
     if (!input.anchored || std::abs(startPts - input.nextPts) > m_rate / 20) {
         input.nextPts = startPts;
         input.anchored = true;
-        swr_close(input.resampler);
-        if (swr_init(input.resampler) < 0) return false;
+        if (!direct) {
+            swr_close(input.resampler);
+            if (swr_init(input.resampler) < 0) return false;
+        }
     }
-    const int capacity = swr_get_out_samples(input.resampler, frames);
+    const int capacity = direct ? frames : swr_get_out_samples(input.resampler, frames);
     if (capacity <= 0) return false;
     Block block{input.nextPts, {}};
     if (!input.spare.empty()) {
         block.samples = std::move(input.spare.back());
         input.spare.pop_back();
     }
-    block.samples.resize(static_cast<size_t>(capacity) * m_channels);
-    uint8_t* output = reinterpret_cast<uint8_t*>(block.samples.data());
-    const uint8_t* data = reinterpret_cast<const uint8_t*>(samples);
-    const int count = swr_convert(input.resampler, &output, capacity, &data, frames);
-    if (count < 0) return false;
-    block.samples.resize(static_cast<size_t>(count) * m_channels);
+    int count = frames;
+    if (direct) {
+        block.samples.assign(samples, samples + size_t(frames) * m_channels);
+    } else {
+        block.samples.resize(static_cast<size_t>(capacity) * m_channels);
+        uint8_t* output = reinterpret_cast<uint8_t*>(block.samples.data());
+        const uint8_t* data = reinterpret_cast<const uint8_t*>(samples);
+        count = swr_convert(input.resampler, &output, capacity, &data, frames);
+        if (count < 0) return false;
+        block.samples.resize(static_cast<size_t>(count) * m_channels);
+    }
     input.nextPts += count;
     if (gain != 1.0f) for (float& sample : block.samples) sample *= gain;
     if (input.nextPts > m_readUntil && count > 0) {
@@ -111,9 +123,12 @@ void AudioMixer::readSeparate(int64_t startPts, int frames, Tracks& output)
         for (const auto& block : input.blocks) {
             const int64_t first = std::max(startPts, block.pts);
             const int64_t last = std::min(end, block.pts + static_cast<int64_t>(block.samples.size() / m_channels));
-            for (int64_t frame = first; frame < last; ++frame)
-                for (int channel = 0; channel < m_channels; ++channel)
-                    output[source][(frame - startPts) * m_channels + channel] += block.samples[(frame - block.pts) * m_channels + channel];
+            if (last <= first) continue;
+            const auto* src = block.samples.data() + (first - block.pts) * m_channels;
+            auto* dst = output[source].data() + (first - startPts) * m_channels;
+            // Keep overlapping/discontinuous blocks additive, including partial reads.
+            const auto n = size_t(last - first) * m_channels;
+            for (size_t i = 0; i < n; ++i) dst[i] += src[i];
         }
         while (!input.blocks.empty() && input.blocks.front().pts
                + static_cast<int64_t>(input.blocks.front().samples.size() / m_channels) <= end) {

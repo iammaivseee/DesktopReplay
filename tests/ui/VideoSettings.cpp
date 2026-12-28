@@ -15,6 +15,9 @@
 #include <QDir>
 #include <QThread>
 #include <QProcess>
+#include <QMediaPlayer>
+#include <QVideoSink>
+#include <QVideoFrame>
 #include <QElapsedTimer>
 #ifdef DR_HAS_ENCODING
 #include "replay/SnapshotExporter.hpp"
@@ -38,6 +41,7 @@ int main(int argc, char** argv)
 {
     QApplication qt(argc, argv);
 #ifdef DR_HAS_ENCODING
+    if (qt.arguments().contains("--bench-audio")) return fixture::benchmarkMixer();
     if (qt.arguments().contains("--montage")) return fixture::montage(qt.arguments().contains("--stress"));
 #endif
     QQuickStyle::setStyle("Basic");
@@ -213,6 +217,29 @@ int main(int argc, char** argv)
         CHECK_UI(!frame.isNull() && frame.pixelColor(frame.width()/2, frame.height()/2).blue() > 70);
         CHECK_UI(!player->property("playing").toBool() && player->property("position").toInt() == 0);
         CHECK_UI(preview("initial-frame"));
+        // Test a second library so opening the clips cannot disturb player state.
+        dr::ReplayLibrary posters;
+        for (auto color : {"black","blue"}) {
+            const QString name = QString(color) + ".mkv";
+            QProcess shortClip;
+            shortClip.start(qt.applicationDirPath()+"/ffmpeg.exe",
+                {"-nostdin","-v","error","-f","lavfi","-i",QString("color=c=%1:s=160x90:r=30:d=0.2").arg(color),
+                 "-threads","1","-c:v","libx264",destinations.filePath(name)});
+            CHECK_UI(shortClip.waitForFinished(6000) && !shortClip.exitCode());
+            posters.setDirectory(destinations.path());
+            posters.refresh();
+            bool ready = false;
+            QImage poster;
+            auto connection = QObject::connect(&posters,&dr::ReplayLibrary::posterReady,[&](QString file,QString url) {
+                if (file != name) return;
+                ready = true;
+                poster = QImage::fromData(QByteArray::fromBase64(url.section(',',1).toLatin1()));
+            });
+            posters.poster(name);
+            CHECK_UI(waitUntil([&]{return ready;}) && !poster.isNull());
+            CHECK_UI((poster.pixelColor(10,10).blue()>150) == (QString(color)=="blue"));
+            QObject::disconnect(connection);
+        }
         CHECK_UI(window->findChild<QObject*>("playClip"));
         CHECK_UI(QMetaObject::invokeMethod(gallery, "step", Q_ARG(QVariant, true)));
         CHECK_UI(waitUntil([&]{ return player->property("position").toInt() >= 30; }));
@@ -238,10 +265,31 @@ int main(int argc, char** argv)
         edit->redo();
         CHECK_UI(edit->dirty() && edit->load() && !edit->dirty());
         CHECK_UI(QMetaObject::invokeMethod(gallery,"seek",Q_ARG(QVariant,1050)));
+        auto* media = qobject_cast<QMediaPlayer*>(player);
+        CHECK_UI(media && media->videoSink());
+        CHECK_UI(waitUntil([&]{
+            const auto v = media->videoSink()->videoFrame();
+            return v.isValid() && v.startTime()>=1000000 && v.startTime()<1100000;
+        }));
+        const auto still = media->videoSink()->videoFrame().toImage();
+        CHECK_UI(!still.isNull() && still.pixelColor(still.width()/2,still.height()/2).blue()>70);
+        CHECK_UI(waitUntil([&]{return !gallery->property("still").toString().isEmpty();}));
+        auto* poster = window->findChild<QQuickItem*>("posterImage");
+        CHECK_UI(poster && poster->isVisible());
+        const auto center = poster->mapToScene(QPointF(poster->width()/2,poster->height()/2));
+        auto* quickWindow = qobject_cast<QQuickWindow*>(window);
+        CHECK_UI(waitUntil([&]{
+            const auto view = quickWindow->grabWindow();
+            return !view.isNull() && view.pixelColor((center*view.devicePixelRatio()).toPoint()).blue()>70;
+        }));
         CHECK_UI(preview("editor"));
         auto* editingWindow = qobject_cast<QQuickWindow*>(window);
         editingWindow->resize(760,540);
         CHECK_UI(preview("editor-small"));
+        auto* exportDialog = window->findChild<QObject*>("exportDialog");
+        CHECK_UI(exportDialog && QMetaObject::invokeMethod(exportDialog,"open"));
+        CHECK_UI(preview("export-dialog"));
+        CHECK_UI(QMetaObject::invokeMethod(exportDialog,"close"));
         editingWindow->resize(1000,720);
         const auto original = QFileInfo(src).size();
         QString output;

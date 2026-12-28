@@ -2,6 +2,8 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Video editor</source><translation>Монтаж</translation></message>
+        <message><source>System</source><translation>Система</translation></message>
         <message><source>Applies immediately to new audio. 200% adds up to 6 dB without clearing replay history.</source><translation>Действует сразу на новый звук. При 200% усиление до 6 дБ. История сохраняется.</translation></message>
         <message><source>Cannot save microphone volume</source><translation>Не удалось сохранить громкость микрофона</translation></message>
         <message><source>Cannot start export. Refresh the recording.</source><translation>Не удалось начать экспорт. Обновите список записей.</translation></message>

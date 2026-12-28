@@ -36,7 +36,7 @@
 `ffmpeg-master-latest-win64-gpl-shared` (`N-129746-g840e827cc0-20261209`, источник
 `https://github.com/BtbN/FFmpeg-Builds/releases`), распакованная в `E:\ffmpeg`. Она собрана с
 `--enable-gpl` и `--enable-version3`, поэтому является **GPL-3.0** (не LGPL). Вместе с приложением
-поставляются DLL `avcodec-63`, `avformat-63`, `avutil-61`, `swscale-10`, `swresample-7`.
+поставляются DLL `avcodec-63`, `avformat-63`, `avutil-61`, `swscale-10`, `swresample-7`, `avfilter-12`, `avdevice-63`, а также `ffmpeg.exe` и `ffprobe.exe` той же сборки для предпросмотра, анализа и экспорта.
 
 Последствия:
 

@@ -27,7 +27,7 @@
 
 ## Сборка
 
-Нужны Windows x64, Visual Studio Build Tools с C++, Windows SDK с компилятором FXC, CMake, Ninja, Qt 6.8, vcpkg и совместимый FFmpeg SDK. Параметры путей находятся в `CMakePresets.json`; адаптируйте их для своей машины. Исходники SpeexDSP входят в папку `speexdsp-1.2.1`.
+Нужны Windows x64, Visual Studio Build Tools с C++, Windows SDK с компилятором FXC, CMake, Ninja, Qt 6.8, vcpkg и совместимый FFmpeg SDK. Для галереи и монтажа нужны `ffmpeg.exe` и `ffprobe.exe` из той же shared-сборки с `libx264`, AAC, `avfilter` и `avdevice`. Параметры путей находятся в `CMakePresets.json`, адаптируйте их для своей машины. Исходники SpeexDSP входят в папку `speexdsp-1.2.1`.
 
 ```powershell
 .\scripts\build.ps1 -Preset release

@@ -9,6 +9,12 @@ if (!(Test-Path (Join-Path $build 'DesktopReplay.exe'))) { throw 'Build Release 
 foreach ($required in @('Qt6Multimedia.dll','multimedia\ffmpegmediaplugin.dll','qml\QtMultimedia\qmldir','avcodec-61.dll','avformat-61.dll','avutil-59.dll','swscale-8.dll','swresample-5.dll')) {
     if (!(Test-Path -LiteralPath (Join-Path $build $required))) { throw "Missing Qt 6.8.3 playback component: $required" }
 }
+foreach ($tool in @('ffmpeg.exe','ffprobe.exe')) {
+    $path = Join-Path $build $tool
+    if (!(Test-Path -LiteralPath $path)) { throw "Missing editor tool: $tool" }
+    & $path -version | Out-Null
+    if ($LASTEXITCODE) { throw "Cannot start $tool from the build directory" }
+}
 $version = (Get-Item (Join-Path $build 'DesktopReplay.exe')).VersionInfo.ProductVersion
 $scriptPath = Join-Path $root 'installer\DesktopReplay.iss'
 if (!$version -or !(Select-String -LiteralPath $scriptPath -SimpleMatch ('#define AppVersion "' + $version + '"') -Quiet)) {
