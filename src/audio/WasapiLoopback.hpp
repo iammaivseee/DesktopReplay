@@ -13,6 +13,9 @@ struct AudioCaptureConfig {
     QString deviceId;  // empty means the current default render device
     bool microphone = false;
     bool synthesizeSilence = true;
+    unsigned processId = 0;
+    bool excludeProcess = false;
+    QString processName;
 };
 
 // Receives interleaved float32 samples in the device mix format. captureTimeNs
@@ -51,6 +54,8 @@ private:
     std::atomic<bool> m_startupOk{false};
     QString m_deviceId;
     bool m_microphone = false;
+    unsigned m_processId = 0;
+    bool m_excludeProcess = false;
     bool m_synthesizeSilence = true;
     std::function<int64_t()> m_clockNs;
     AudioDataCallback m_callback;

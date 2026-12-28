@@ -274,6 +274,13 @@ QJsonObject settingsToJson(const AppSettings& settings)
     root.insert(QStringLiteral("selectiveSave"), selectiveSave);
 
     QJsonObject video;
+    QJsonArray games;
+    for (const auto& game : settings.games) {
+        games.append(QJsonObject{{"path", game.path}, {"fps", game.fps},
+                                 {"bitrateMbps", game.bitrateMbps}, {"preset", game.preset}});
+    }
+    root.insert("games", games);
+    video.insert("windowPath", settings.video.windowPath);
     video.insert(QStringLiteral("backend"), toString(settings.video.backend));
     video.insert(QStringLiteral("monitorId"), settings.video.monitorId);
     video.insert(QStringLiteral("nativeResolution"), settings.video.nativeResolution);
@@ -295,6 +302,9 @@ QJsonObject settingsToJson(const AppSettings& settings)
 
     QJsonObject audio;
     audio.insert(QStringLiteral("systemAudioEnabled"), settings.audio.systemAudioEnabled);
+    audio.insert("processMode", settings.audio.processMode);
+    audio.insert("processPath", settings.audio.processPath);
+    audio.insert("talkKeyIndex", settings.audio.talkKeyIndex);
     audio.insert(QStringLiteral("outputDeviceId"), settings.audio.outputDeviceId);
     audio.insert(QStringLiteral("followDefaultDevice"), settings.audio.followDefaultDevice);
     audio.insert(QStringLiteral("systemVolume"), settings.audio.systemVolume);
@@ -388,6 +398,16 @@ AppSettings settingsFromJson(const QJsonObject& root, QStringList* warnings)
         selectiveSave, QLatin1StringView("requireConfirmation"), settings.selectiveSave.requireConfirmation);
 
     const QJsonObject video = readObject(root, QLatin1StringView("video"));
+    for (const auto& item : root.value("games").toArray()) {
+        const auto game = item.toObject();
+        const auto path = game.value("path").toString();
+        if (path.isEmpty() || settings.games.size() >= 128) continue;
+        const int fps = game.value("fps").toInt();
+        const auto preset = profileName(performanceProfile(game.value("preset").toString()));
+        settings.games.append(GameProfile{path, fps == 30 || fps == 45 ? fps : 60,
+            qBound(1, game.value("bitrateMbps").toInt(20), 200), preset});
+    }
+    settings.video.windowPath = video.value("windowPath").toString();
     settings.video.backend =
         readEnum(video, QLatin1StringView("backend"), kCaptureBackendTokens, settings.video.backend);
     settings.video.monitorId = readString(video, QLatin1StringView("monitorId"), settings.video.monitorId);
@@ -416,6 +436,9 @@ AppSettings settingsFromJson(const QJsonObject& root, QStringList* warnings)
     const QJsonObject audio = readObject(root, QLatin1StringView("audio"));
     settings.audio.systemAudioEnabled =
         readBool(audio, QLatin1StringView("systemAudioEnabled"), settings.audio.systemAudioEnabled);
+    settings.audio.processMode = audio.value("processMode").toInt();
+    settings.audio.processPath = audio.value("processPath").toString();
+    settings.audio.talkKeyIndex = audio.value("talkKeyIndex").toInt();
     settings.audio.outputDeviceId = readString(audio, QLatin1StringView("outputDeviceId"), settings.audio.outputDeviceId);
     settings.audio.followDefaultDevice =
         readBool(audio, QLatin1StringView("followDefaultDevice"), settings.audio.followDefaultDevice);

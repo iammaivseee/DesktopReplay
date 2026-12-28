@@ -2,6 +2,47 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Games</source><translation>Игры</translation></message>
+        <message><source>Games and applications</source><translation>Игры и приложения</translation></message>
+        <message><source>Choose what to capture and how each game is recorded.</source><translation>Выберите источники видео и звука и настройте запись для отдельных игр.</translation></message>
+        <message><source>Video and sound</source><translation>Видео и звук</translation></message>
+        <message><source>Record</source><translation>Источник видео</translation></message>
+        <message><source>Select one window or use the monitor set in Video.</source><translation>Одно окно или монитор из раздела «Видео».</translation></message>
+        <message><source>Entire monitor</source><translation>Весь монитор</translation></message>
+        <message><source>Unavailable • %1</source><translation>Недоступно · %1</translation></message>
+        <message><source>Application sound</source><translation>Звук приложений</translation></message>
+        <message><source>Turn on system audio in Audio first.</source><translation>Включите системный звук в разделе «Звук».</translation></message>
+        <message><source>Process audio includes child processes across output devices.</source><translation>Включает дочерние процессы на всех устройствах вывода.</translation></message>
+        <message><source>Only this app</source><translation>Только это приложение</translation></message>
+        <message><source>All except this app</source><translation>Все, кроме этого приложения</translation></message>
+        <message><source>Audio application</source><translation>Приложение для звука</translation></message>
+        <message><source>Choose an application</source><translation>Выберите приложение</translation></message>
+        <message><source>Push-to-Talk</source><translation>Микрофон по удержанию</translation></message>
+        <message><source>Hold the key to include your voice. The key is also sent to the game.</source><translation>Голос записывается, пока вы держите клавишу. Игра тоже получает нажатие.</translation></message>
+        <message><source>Turn on the microphone in Audio to use this key.</source><translation>Включите микрофон в разделе «Звук».</translation></message>
+        <message><source>Always open</source><translation>Всегда включён</translation></message>
+        <message><source>Mouse 4</source><translation>Кнопка мыши 4</translation></message>
+        <message><source>Mouse 5</source><translation>Кнопка мыши 5</translation></message>
+        <message><source>Right Ctrl</source><translation>Правый Ctrl</translation></message>
+        <message><source>Closing a selected source stops recording. If several windows match on startup, choose one again.</source><translation>Если источник закроется, запись остановится. Если при запуске найдено несколько подходящих окон, выберите нужное заново.</translation></message>
+        <message><source>Changing sources starts a new history. Save important clips first.</source><translation>Смена источников очистит историю. Сначала сохраните нужные повторы.</translation></message>
+        <message><source>Apply sources</source><translation>Применить</translation></message>
+        <message><source>Sources saved</source><translation>Источники сохранены</translation></message>
+        <message><source>Refresh the window list and try again.</source><translation>Обновите список окон и попробуйте снова.</translation></message>
+        <message><source>Refresh windows</source><translation>Обновить список окон</translation></message>
+        <message><source>Refresh discards pending source changes.</source><translation>Обновление сбросит несохранённый выбор источников.</translation></message>
+        <message><source>Game profiles</source><translation>Профили игр</translation></message>
+        <message><source>Profiles override Video when the game is active. Switching profiles starts a new history. Alt-Tab keeps the profile until the game closes.</source><translation>Профиль заменяет настройки видео на время игры. При смене профиля история начинается заново. Alt+Tab сохраняет профиль до закрытия игры.</translation></message>
+        <message><source>Open a game and refresh the list</source><translation>Откройте игру и обновите список</translation></message>
+        <message><source>Save profile</source><translation>Сохранить профиль</translation></message>
+        <message><source>Profile saved</source><translation>Профиль сохранён</translation></message>
+        <message><source>Mbit/s</source><translation>Мбит/с</translation></message>
+        <message><source>Remove</source><translation>Удалить</translation></message>
+        <message><source>Window</source><translation>Окно</translation></message>
+        <message><source>Game profile</source><translation>Профиль игры</translation></message>
+        <message><source>Talking</source><translation>Запись голоса</translation></message>
+        <message><source>Muted</source><translation>Голос выключен</translation></message>
+        <message><source>Manage this source in Games.</source><translation>Изменить источник можно в разделе «Игры».</translation></message>
         <message><source>Display GPU (3D)</source><translation>Общая нагрузка на GPU монитора (3D)</translation></message>
         <message><source>Estimated size at target bitrate</source><translation>Оценка по заданному битрейту</translation></message>
         <message><source>Estimated history within limit</source><translation>Ожидаемая длительность в пределах лимита</translation></message>
@@ -834,6 +875,11 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Application audio ended. Select the source again.</source><translation>Звук приложения недоступен. Выберите источник заново.</translation></message>
+        <message><source>Select the window again in Games. Desktop capture remains off.</source><translation>Выберите окно заново в разделе «Игры». Захват рабочего стола отключён.</translation></message>
+        <message><source>Select the audio application again in Games.</source><translation>Выберите приложение для звука заново в разделе «Игры».</translation></message>
+        <message><source>Only %1</source><translation>Только %1</translation></message>
+        <message><source>Except %1</source><translation>Кроме %1</translation></message>
         <message><source>This duration is already in the list.</source><translation>Такая длительность уже есть в списке.</translation></message>
         <message><source>You can keep up to 10 durations.</source><translation>Можно сохранить до 10 длительностей.</translation></message>
         <message><source>This duration has already been removed.</source><translation>Эта длительность уже удалена.</translation></message>
@@ -1016,5 +1062,13 @@
     <context>
         <name>ReplayDiskSpace</name>
         <message><source>Not enough free disk space to save the replay. Required: approximately %1 MiB; available: %2 MiB. Free up space and try again.</source><translation>Недостаточно свободного места для сохранения повтора. Требуется примерно %1 МиБ, доступно %2 МиБ. Освободите место и повторите попытку.</translation></message>
+    </context>
+    <context>
+        <name>dr::CaptureManager</name>
+        <message><source>Select an open application window.</source><translation>Выберите открытое окно приложения.</translation></message>
+        <message><source>Cannot locate the window's display.</source><translation>Не удалось определить монитор окна.</translation></message>
+        <message><source>The selected window was closed. Recording stopped.</source><translation>Окно закрыто. Запись остановлена.</translation></message>
+        <message><source>Window capture unavailable (0x%1).</source><translation>Захват окна недоступен (0x%1).</translation></message>
+        <message><source>Window capture could not start.</source><translation>Не удалось начать запись окна.</translation></message>
     </context>
 </TS>

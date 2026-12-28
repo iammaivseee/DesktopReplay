@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.8.0
+    VERSION 0.9.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -121,6 +121,8 @@ add_library(dr_capture STATIC
     src/capture/MonitorManager.cpp
     src/capture/DxgiCapture.cpp
     src/capture/CaptureManager.cpp
+    src/capture/AppWindow.cpp
+    src/capture/WindowCapture.cpp
     src/graphics/D3D11Context.cpp
     src/graphics/CursorRenderer.cpp
     src/graphics/TextureSaver.cpp
@@ -137,6 +139,8 @@ target_link_libraries(dr_capture PUBLIC
     d2d1
     dxgi
     dxguid
+    windowsapp
+    dwmapi
     user32
     gdi32
 )
@@ -217,7 +221,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
     )
 
     if(WIN32)
-        target_link_libraries(dr_encode PUBLIC ole32 uuid propsys d3d11 pdh)
+        target_link_libraries(dr_encode PUBLIC ole32 uuid propsys d3d11 pdh mmdevapi)
     endif()
 
     if(MSVC)
@@ -257,6 +261,11 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
         target_compile_options(dr_buffer_probe PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
     endif()
     dr_deploy_ffmpeg_runtime(dr_buffer_probe)
+    add_executable(dr_game_source_probe tools/GameSourceProbe.cpp)
+    target_link_libraries(dr_game_source_probe PRIVATE dr_encode Qt6::Widgets winmm)
+    dr_deploy_ffmpeg_runtime(dr_game_source_probe)
+    dr_deploy_qt_runtime(dr_game_source_probe)
+
     add_executable(dr_gpu_render_load tools/GpuRenderLoad.cpp)
     target_include_directories(dr_gpu_render_load PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(dr_gpu_render_load PRIVATE d3d11 dxgi d3dcompiler)
@@ -285,7 +294,7 @@ endif()
 qt_add_executable(DesktopReplay WIN32
     src/main.cpp
     src/app/version.rc
-    src/app/Application.cpp
+    src/app/Application.cpp src/app/GameSources.cpp
     src/app/UpdateChecker.cpp
     src/app/GlobalHotkey.cpp
     src/presentation/ThemeManager.cpp
@@ -387,7 +396,7 @@ if(DESKTOPREPLAY_BUILD_TESTS)
     # Exercise the actual QML controls without starting capture, registering
     # shortcuts, checking GitHub or touching the user's settings.
     add_executable(dr_video_ui_test tests/ui/VideoSettings.cpp
-        src/app/Application.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
+        src/app/Application.cpp src/app/GameSources.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
         src/presentation/ThemeManager.cpp)
     target_link_libraries(dr_video_ui_test PRIVATE dr_capture Qt6::Widgets Qt6::Network
         Qt6::Qml Qt6::Quick Qt6::QuickControls2 dwmapi)

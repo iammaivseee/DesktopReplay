@@ -1,6 +1,7 @@
 #pragma once
 
 #include "capture/DxgiCapture.hpp"
+#include "capture/AppWindow.hpp"
 
 #include <QObject>
 #include <QSize>
@@ -61,6 +62,7 @@ public:
     // a different GPU. Start delivering frames only when the consumer is ready.
     using PrepareConsumer = std::function<bool(const MonitorInfo&, ID3D11Device*, QString*)>;
     bool start(const QString& monitorId, QString* error, PrepareConsumer prepare = {});
+    bool startWindow(const AppWindow& target, bool cursor, QString* error, PrepareConsumer prepare = {});
     void stop();
 
     bool isRunning() const;

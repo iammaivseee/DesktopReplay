@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <wrl.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
 #include <propkeydef.h>
@@ -15,6 +16,8 @@
 #include <combaseapi.h>
 #include <mmreg.h>
 #include <propvarutil.h>
+#include "audio/ProcessLoopback.hpp"
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <cstring>
@@ -93,7 +96,9 @@ bool WasapiLoopback::start(const AudioCaptureConfig& config, std::function<int64
     m_microphone = config.microphone;
     m_synthesizeSilence = config.synthesizeSilence;
     m_lastError.clear();
-    m_deviceName.clear();
+    m_processId = config.microphone ? 0 : config.processId;
+    m_excludeProcess = config.excludeProcess;
+    m_deviceName = m_processId ? config.processName : QString();
     m_clockNs = std::move(clockNs);
     m_callback = std::move(callback);
     m_stopRequested.store(false, std::memory_order_relaxed);
@@ -164,76 +169,47 @@ void WasapiLoopback::threadMain()
         return;
     }
 
-    IMMDeviceEnumerator* enumerator = nullptr;
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                  __uuidof(IMMDeviceEnumerator),
-                                  reinterpret_cast<void**>(&enumerator));
-    if (FAILED(hr) || enumerator == nullptr) {
-        m_lastError = QStringLiteral("Cannot create the audio device enumerator: %1")
-                          .arg(hresultText(hr));
-        DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
-        m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
+    const auto uninitialize = qScopeGuard([&] { if (comInitialised) CoUninitialize(); });
+    audio::ComPtr<IMMDeviceEnumerator> enumerator;
+    audio::ComPtr<IMMDevice> device;
+    HANDLE ready = m_processId ? CreateEventW(nullptr, FALSE, FALSE, nullptr) : nullptr;
+    const auto releaseEvent = qScopeGuard([&] { if (ready) CloseHandle(ready); });
+    audio::ComPtr<IAudioClient> client;
+    HRESULT hr = S_OK;
+    if (m_processId) {
+        hr = audio::processClient(m_processId, m_excludeProcess, client.GetAddressOf());
+    } else {
+        hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                              IID_PPV_ARGS(enumerator.GetAddressOf()));
+        if (SUCCEEDED(hr)) {
+            hr = m_deviceId.isEmpty()
+                ? enumerator->GetDefaultAudioEndpoint(m_microphone ? eCapture : eRender, eConsole, &device)
+                : enumerator->GetDevice(reinterpret_cast<LPCWSTR>(m_deviceId.utf16()), &device);
         }
+        if (SUCCEEDED(hr)) {
+            m_deviceName = friendlyName(device.Get());
+            hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                  reinterpret_cast<void**>(client.GetAddressOf()));
+        }
+    }
+    if (FAILED(hr) || !client) {
+        m_lastError = QStringLiteral("Cannot activate audio source: %1").arg(hresultText(hr));
+        DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
+        m_running = false;
         return;
     }
-
-    IMMDevice* device = nullptr;
-    if (!m_deviceId.isEmpty()) {
-        hr = enumerator->GetDevice(reinterpret_cast<LPCWSTR>(m_deviceId.utf16()), &device);
-    }
-    if (m_deviceId.isEmpty()) {
-        hr = enumerator->GetDefaultAudioEndpoint(m_microphone ? eCapture : eRender, eConsole, &device);
-    }
-    if (FAILED(hr) || device == nullptr) {
-        m_lastError =
-            QStringLiteral("Audio device is unavailable: %1").arg(hresultText(hr));
-        DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
-        enumerator->Release();
-        m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
-        }
-        return;
-    }
-
-    {
-        const QString name = friendlyName(device);
-        if (!name.isEmpty()) {
-            m_deviceName = name;
-        }
-    }
-
-    IAudioClient* client = nullptr;
-    hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
-                          reinterpret_cast<void**>(&client));
-    if (FAILED(hr) || client == nullptr) {
-        m_lastError =
-            QStringLiteral("Cannot activate the audio client: %1").arg(hresultText(hr));
-        DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
-        device->Release();
-        enumerator->Release();
-        m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
-        }
-        return;
-    }
-
     WAVEFORMATEX* mixFormat = nullptr;
-    hr = client->GetMixFormat(&mixFormat);
+    if (m_processId) {
+        // Process loopback does not expose a device mix format.
+        mixFormat = static_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEX)));
+        if (mixFormat) *mixFormat = {WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
+        else hr = E_OUTOFMEMORY;
+    } else hr = client->GetMixFormat(&mixFormat);
     if (FAILED(hr) || mixFormat == nullptr) {
         m_lastError =
             QStringLiteral("Cannot read the audio mix format: %1").arg(hresultText(hr));
         DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
-        client->Release();
-        device->Release();
-        enumerator->Release();
         m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
-        }
         return;
     }
 
@@ -258,31 +234,21 @@ void WasapiLoopback::threadMain()
                           .arg(mixFormat->wFormatTag);
         DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
         CoTaskMemFree(mixFormat);
-        client->Release();
-        device->Release();
-        enumerator->Release();
         m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
-        }
         return;
     }
 
     hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                            (m_microphone ? 0 : AUDCLNT_STREAMFLAGS_LOOPBACK) | AUDCLNT_STREAMFLAGS_NOPERSIST,
+                            (m_microphone ? 0 : AUDCLNT_STREAMFLAGS_LOOPBACK)
+                                | (m_processId ? AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                                               : AUDCLNT_STREAMFLAGS_NOPERSIST),
                             kRequestedBufferDuration, 0, mixFormat, nullptr);
     if (FAILED(hr)) {
         m_lastError =
             QStringLiteral("Cannot initialise audio capture: %1").arg(hresultText(hr));
         DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
         CoTaskMemFree(mixFormat);
-        client->Release();
-        device->Release();
-        enumerator->Release();
         m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
-        }
         return;
     }
 
@@ -294,29 +260,18 @@ void WasapiLoopback::threadMain()
                           .arg(hresultText(hr));
         DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
         CoTaskMemFree(mixFormat);
-        client->Release();
-        device->Release();
-        enumerator->Release();
         m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
-        }
         return;
     }
 
-    hr = client->Start();
+    if (m_processId) hr = ready ? client->SetEventHandle(ready) : E_OUTOFMEMORY;
+    if (SUCCEEDED(hr)) hr = client->Start();
     if (FAILED(hr)) {
         m_lastError = QStringLiteral("Cannot start audio capture: %1").arg(hresultText(hr));
         DR_LOG_WARN("WASAPI: {}", m_lastError.toStdString());
         capture->Release();
         CoTaskMemFree(mixFormat);
-        client->Release();
-        device->Release();
-        enumerator->Release();
         m_running.store(false, std::memory_order_relaxed);
-        if (comInitialised) {
-            CoUninitialize();
-        }
         return;
     }
 
@@ -337,7 +292,8 @@ void WasapiLoopback::threadMain()
     int64_t lastDeliveryNs = m_clockNs ? m_clockNs() : 0;
     bool loggedSilence = false;
     while (!m_stopRequested.load(std::memory_order_relaxed)) {
-        Sleep(10);
+        if (ready) WaitForSingleObject(ready, 50);
+        else Sleep(10);
         bool sawPacket = false;
 
         for (;;) {
@@ -421,13 +377,7 @@ void WasapiLoopback::threadMain()
     client->Stop();
     capture->Release();
     CoTaskMemFree(mixFormat);
-    client->Release();
-    device->Release();
-    enumerator->Release();
     m_running.store(false, std::memory_order_relaxed);
-    if (comInitialised) {
-        CoUninitialize();
-    }
 }
 
 }  // namespace dr

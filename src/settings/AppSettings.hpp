@@ -77,6 +77,7 @@ struct SelectiveSaveSettings {
 
 struct VideoSettings {
     CaptureBackend backend = CaptureBackend::Dxgi;
+    QString windowPath;
     QString monitorId;  // empty means the primary monitor
     bool nativeResolution = false;
     int width = 1920;
@@ -98,6 +99,10 @@ struct VideoSettings {
 struct AudioSettings {
     bool operator==(const AudioSettings&) const = default;
     bool systemAudioEnabled = true;
+    // 0 = endpoint, 1 = include process tree, 2 = exclude process tree.
+    int processMode = 0;
+    QString processPath;
+    int talkKeyIndex = 0;
     QString outputDeviceId;  // empty means the system default device
     bool followDefaultDevice = true;
     int systemVolume = 100;
@@ -135,7 +140,16 @@ struct NotificationSettings {
     bool showPath = false;
 };
 
+struct GameProfile {
+    QString path;
+    int fps = 60;
+    int bitrateMbps = 20;
+    QString preset = QStringLiteral("balanced");
+    bool operator==(const GameProfile&) const = default;
+};
+
 struct AppSettings {
+    QList<GameProfile> games;
     GeneralSettings general;
     ReplayBufferSettings replayBuffer;
     HotkeySettings hotkeys;

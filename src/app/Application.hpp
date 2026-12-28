@@ -26,6 +26,9 @@ struct ReplayExportJob;
 // replay engine. The shell only talks to this object, never to DXGI or FFmpeg.
 class Application : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap sources READ sources NOTIFY sourcesChanged)
+    Q_PROPERTY(QStringList windowLabels READ windowLabels NOTIFY windowsChanged)
+    Q_PROPERTY(QVariantList gameProfiles READ gameProfiles NOTIFY sourcesChanged)
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
@@ -139,6 +142,13 @@ public:
     int captureFrameCount() const { return static_cast<int>(m_capture.stats().frames); }
     QString captureResolution() const;
 
+    QVariantMap sources() const;
+    QStringList windowLabels() const;
+    QVariantList gameProfiles() const;
+    Q_INVOKABLE void refreshWindows();
+    Q_INVOKABLE bool applySources(int windowIndex, int audioMode, int audioIndex, int talkKey);
+    Q_INVOKABLE bool saveGame(int index, int fps, int bitrate, int profile);
+    Q_INVOKABLE bool removeGame(int index);
     bool replayActive() const;
     QVariantMap recordingStats() const;
     void sessionLocked(bool locked);
@@ -246,6 +256,8 @@ signals:
     void captureStateChanged();
     void captureStatsChanged();
     void replayStatsChanged();
+    void sourcesChanged();
+    void windowsChanged();
     void replayBufferSettingsChanged();
     void videoSettingsChanged();
     void audioSettingsChanged();
@@ -270,6 +282,14 @@ private:
 #endif
     bool restartRecording();
 
+    QList<AppWindow> m_windows;
+    AppWindow m_windowTarget, m_audioTarget;
+    GameProfile m_runningGame;
+    DWORD m_gamePid = 0;
+    bool resolveSources();
+    bool selectGame();
+    bool updateGames(const AppSettings& next);
+    static unsigned talkVirtualKey(int index);
     SettingsManager m_settings;
     ThemeManager m_themeManager;
     CaptureManager m_capture;

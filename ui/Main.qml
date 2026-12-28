@@ -9,6 +9,7 @@ ApplicationWindow {
 
     property string pendingPage: ""
     function pageDirty() {
+        if (currentPage === "Games") return gameSources.dirty
         if (currentPage === "Audio/System") return audioScroll.hasChanges
         if (currentPage === "Video") return mainScroll.videoProfileDraft !== app.videoProfileIndex || mainScroll.videoCodecDraft !== app.videoCodecIndex || mainScroll.videoFpsDraft !== app.videoFps || mainScroll.videoBitrateDraft !== app.videoBitrateMbps || mainScroll.videoEncoderDraft !== app.videoEncoderIndex || mainScroll.videoMonitorDraft !== app.videoMonitorIndex || mainScroll.videoResolutionDraft !== app.videoResolutionIndex || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
         if (currentPage === "Replay/Buffer") return mainScroll.bufferDurationDraft !== app.replayConfiguredSeconds || mainScroll.bufferMemoryDraft !== app.replayMemoryLimitMiB
@@ -17,6 +18,7 @@ ApplicationWindow {
         return false
     }
     function applyCurrentPage() {
+        if (currentPage === "Games") return gameSources.apply()
         if (currentPage === "Audio/System") return app.applyAudioSettings(audioScroll.draftDevice, audioScroll.draftEnabled, audioScroll.draftVolume, audioScroll.draftBitrate, audioScroll.draftMicDevice, audioScroll.draftMicEnabled, audioScroll.draftMicVolume, audioScroll.draftMergeAudio, audioScroll.draftNoise, audioScroll.draftEcho)
         if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft, mainScroll.videoProfileDraft)
         if (currentPage === "Replay/Buffer") return app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft)
@@ -25,6 +27,7 @@ ApplicationWindow {
         return true
     }
     function discardCurrentPage() {
+        if (currentPage === "Games") gameSources.restore()
         if (currentPage === "Audio/System") { audioScroll.draftDevice = app.audioOutputIndex; audioScroll.draftEnabled = app.systemAudioEnabled; audioScroll.draftVolume = app.audioVolume; audioScroll.draftBitrate = app.audioBitrateKbps; audioScroll.draftMicDevice = app.audioInputIndex; audioScroll.draftMicEnabled = app.microphoneEnabled; audioScroll.draftMicVolume = app.microphoneVolume; audioScroll.draftMergeAudio = app.mergeAudio; audioScroll.draftNoise = app.noiseSuppression; audioScroll.draftEcho = app.echoCancellation }
         if (currentPage === "Video") { mainScroll.videoProfileDraft = app.videoProfileIndex; mainScroll.videoCodecDraft = app.videoCodecIndex; mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
         if (currentPage === "Replay/Buffer") { mainScroll.bufferDurationDraft = app.replayConfiguredSeconds; mainScroll.bufferMemoryDraft = app.replayMemoryLimitMiB }
@@ -456,6 +459,8 @@ ApplicationWindow {
             contentItem: Text {
                 leftPadding: 8
                 text: parent.text
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
                 color: parent.enabled ? window.t.textPrimary : window.t.textSecondary
                 verticalAlignment: Text.AlignVCenter
             }
@@ -1080,6 +1085,7 @@ ApplicationWindow {
                     model: [
                         {id: "Overview", title: qsTr("Overview")},
                         {id: "Video", title: qsTr("Video")},
+                        {id: "Games", title: qsTr("Games")},
                         {id: "Replay/Export", title: qsTr("Save replays")}, 
                         {id: "Replay/Buffer", title: qsTr("Replay buffer")},
                         {id: "Audio/System", title: qsTr("Audio")},
@@ -1179,6 +1185,7 @@ ApplicationWindow {
                     spacing: 18
                     Label {
                         text: window.currentPage === "Overview" ? qsTr("Overview")
+                              : window.currentPage === "Games" ? qsTr("Games and applications")
                               : window.currentPage === "Video" ? qsTr("Video")
                               : window.currentPage === "Replay/Export" ? qsTr("Save replays")
                               : window.currentPage === "Replay/Buffer" ? qsTr("Replay buffer") : qsTr("Application")
@@ -1189,6 +1196,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         text: window.currentPage === "Overview" ? qsTr("Your recent desktop activity, ready to save.")
+                              : window.currentPage === "Games" ? qsTr("Choose what to capture and how each game is recorded.")
                               : window.currentPage === "Video" ? qsTr("Configure capture frame rate and encoding performance.")
                               : window.currentPage === "Replay/Export" ? qsTr("Choose clip lengths and find your saved recordings.")
                               : window.currentPage === "Replay/Buffer" ? qsTr("Set the in-memory history and its hard memory limit.")
@@ -1197,8 +1205,185 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                     }
                     Panel {
+                        id: gameSources
+                        visible: window.currentPage === "Games"
+                        heading: qsTr("Video and sound")
+                        property int video: 0
+                        property int mode: 0
+                        property int audio: 0
+                        property int talk: 0
+                        readonly property bool dirty: video !== app.sources.window || mode !== app.sources.mode
+                            || (mode !== 0 && audio !== app.sources.audio) || talk !== app.sources.talkKey
+                        readonly property bool ready: video >= 0 && (mode === 0 || audio > 0)
+                        function restore() {
+                            video = app.sources.window
+                            audio = app.sources.audio
+                            mode = app.sources.mode
+                            talk = app.sources.talkKey
+                        }
+                        function refresh() {
+                            app.refreshWindows()
+                            restore()
+                            gameWindow.currentIndex = app.windowLabels.length ? 0 : -1
+                        }
+                        function apply() {
+                            if (!ready) return false
+                            const ok = app.applySources(video, mode, audio, talk)
+                            if (ok) restore()
+                            return ok
+                        }
+                        onVisibleChanged: if (visible) refresh()
+                        SettingRow {
+                            title: qsTr("Record")
+                            description: qsTr("Select one window or use the monitor set in Video.")
+                            ThemedComboBox {
+                                objectName: "captureWindow"
+                                width: Math.min(330, gameSources.width * 0.46)
+                                model: [qsTr("Entire monitor")].concat(Array.from(app.windowLabels))
+                                currentIndex: gameSources.video
+                                displayText: currentIndex < 0 ? qsTr("Unavailable • %1").arg(app.sources.windowName) : currentText
+                                onActivated: function(i) { gameSources.video = i }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Application sound")
+                            description: !app.systemAudioEnabled ? qsTr("Turn on system audio in Audio first.")
+                                : qsTr("Process audio includes child processes across output devices.")
+                            ThemedComboBox {
+                                objectName: "audioProcessMode"
+                                width: Math.min(270, gameSources.width * 0.45)
+                                model: [qsTr("Output device"), qsTr("Only this app"), qsTr("All except this app")]
+                                currentIndex: gameSources.mode
+                                onActivated: function(i) { gameSources.mode = i }
+                            }
+                        }
+                        SettingRow {
+                            visible: gameSources.mode > 0
+                            title: qsTr("Audio application")
+                            ThemedComboBox {
+                                width: Math.min(330, gameSources.width * 0.46)
+                                model: [qsTr("Choose an application")].concat(Array.from(app.windowLabels))
+                                currentIndex: gameSources.audio
+                                displayText: currentIndex < 0 ? qsTr("Unavailable • %1").arg(app.sources.audioName) : currentText
+                                onActivated: function(i) { gameSources.audio = i }
+                            }
+                        }
+                        SettingRow {
+                            title: qsTr("Push-to-Talk")
+                            description: app.microphoneEnabled ? qsTr("Hold the key to include your voice. The key is also sent to the game.")
+                                : qsTr("Turn on the microphone in Audio to use this key.")
+                            ThemedComboBox {
+                                objectName: "talkKey"
+                                width: Math.min(235, gameSources.width * 0.45)
+                                model: [qsTr("Always open"), "V", "C", "F6", "F7", "F8", qsTr("Mouse 4"), qsTr("Mouse 5"), qsTr("Right Ctrl")]
+                                currentIndex: gameSources.talk
+                                onActivated: function(i) { gameSources.talk = i }
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: gameSources.video !== 0 || gameSources.mode !== 0
+                            color: window.t.textSecondary
+                            wrapMode: Text.Wrap
+                            text: qsTr("Closing a selected source stops recording. If several windows match on startup, choose one again.")
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: gameSources.dirty && app.replayActive && (gameSources.video !== app.sources.window
+                                || gameSources.mode !== app.sources.mode || (gameSources.mode && gameSources.audio !== app.sources.audio))
+                            color: window.t.warningColor
+                            wrapMode: Text.Wrap
+                            text: qsTr("Changing sources starts a new history. Save important clips first.")
+                        }
+                        RowLayout {
+                            Layout.topMargin: 12
+                            spacing: 10
+                            ActionButton {
+                                text: qsTr("Apply sources")
+                                prominent: true
+                                enabled: gameSources.ready && gameSources.dirty
+                                onClicked: {
+                                    const ok = gameSources.apply()
+                                    toast.show(ok ? qsTr("Sources saved") : app.replayError || qsTr("Refresh the window list and try again."), ok)
+                                }
+                            }
+                            ActionButton {
+                                text: qsTr("Refresh windows")
+                                onClicked: gameSources.refresh()
+                                ToolTip.visible: hovered && gameSources.dirty
+                                ToolTip.text: qsTr("Refresh discards pending source changes.")
+                            }
+                        }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Games"
+                        heading: qsTr("Game profiles")
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Profiles override Video when the game is active. Switching profiles starts a new history. Alt-Tab keeps the profile until the game closes.")
+                            wrapMode: Text.Wrap
+                            color: window.t.textSecondary
+                        }
+                        ThemedComboBox {
+                            id: gameWindow
+                            objectName: "gameWindow"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 12
+                            model: app.windowLabels
+                            displayText: currentIndex < 0 ? qsTr("Open a game and refresh the list") : currentText
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 10
+                            spacing: 12
+                            ThemedComboBox {
+                                id: gamePerf
+                                Layout.fillWidth: true
+                                model: [qsTr("Economy"), qsTr("Balanced"), qsTr("Adaptive")]
+                                currentIndex: 2
+                            }
+                            ThemedComboBox {
+                                id: gameFps
+                                Layout.preferredWidth: 105
+                                model: ["30 FPS", "45 FPS", "60 FPS"]
+                                currentIndex: 2
+                            }
+                            ThemedSpinBox {
+                                id: gameBitrate
+                                from: 1; to: 200; value: app.videoBitrateMbps
+                                editable: true
+                                Accessible.name: qsTr("Bitrate")
+                            }
+                            Label { text: qsTr("Mbit/s"); color: window.t.textSecondary }
+                            ActionButton {
+                                text: qsTr("Save profile")
+                                enabled: gameWindow.currentIndex >= 0
+                                onClicked: {
+                                    const ok = app.saveGame(gameWindow.currentIndex, [30,45,60][gameFps.currentIndex], gameBitrate.value, gamePerf.currentIndex)
+                                    toast.show(ok ? qsTr("Profile saved") : qsTr("Refresh the window list and try again."), ok)
+                                }
+                            }
+                        }
+                        Repeater {
+                            model: app.gameProfiles
+                            delegate: SettingRow {
+                                required property int index
+                                required property var modelData
+                                title: modelData.name
+                                value: gamePerf.model[modelData.profile] + "  ·  " + modelData.fps + " FPS  ·  " + modelData.mbps + " " + qsTr("Mbit/s")
+                                ActionButton {
+                                    text: qsTr("Remove")
+                                    onClicked: if (!app.removeGame(index)) toast.show(qsTr("Could not save settings"), false)
+                                }
+                            }
+                        }
+                    }
+                    Panel {
                         visible: window.currentPage === "Overview"
                         heading: app.replayActive ? qsTr("Recording to memory") : qsTr("Replay buffer inactive")
+                        SettingRow { visible: app.sources.window !== 0; title: qsTr("Window"); value: app.sources.windowName }
+                        SettingRow { visible: app.replayActive && app.sources.game.length > 0; title: qsTr("Game profile"); value: app.sources.game + "  ·  " + app.sources.fps + " FPS  ·  " + app.sources.mbps + " " + qsTr("Mbit/s") }
+                        SettingRow { visible: app.sources.talkKey > 0 && app.microphoneActive; title: qsTr("Push-to-Talk"); value: app.recordingStats.talking ? qsTr("Talking") : qsTr("Muted") }
                         SettingRow { title: qsTr("Available history"); value: app.replayBufferSeconds.toFixed(1) + qsTr(" seconds") }
                         SettingRow { title: qsTr("Memory used"); value: app.replayMemoryMiB.toFixed(1) + " MiB" }
                         SettingRow { title: qsTr("System audio"); value: app.audioActive ? app.audioDevice : qsTr("Not recording") }
@@ -1222,7 +1407,7 @@ ApplicationWindow {
                     Panel {
                         visible: window.currentPage === "Overview"
                         heading: qsTr("Capture status")
-                        SettingRow { title: qsTr("Monitor"); value: app.captureMonitor }
+                        SettingRow { title: app.sources.window !== 0 ? qsTr("Window") : qsTr("Monitor"); value: app.captureMonitor }
                         SettingRow { title: qsTr("Resolution / encoder"); value: app.captureResolution + " / " + app.replayEncoder }
                         SettingRow { title: qsTr("Capture"); value: app.captureState + " · " + app.captureFps.toFixed(1) + " fps"; description: app.captureError }
                         SettingRow { title: qsTr("Export queue"); value: app.replayPendingExports ? qsTr("%1 pending").arg(app.replayPendingExports) : qsTr("No pending exports") }
@@ -1278,7 +1463,8 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Monitor")
-                            description: qsTr("Changing the monitor restarts capture and clears replay history.")
+                            description: app.sources.window !== 0 ? qsTr("Manage this source in Games.") : qsTr("Changing the monitor restarts capture and clears replay history.")
+                            enabled: app.sources.window === 0
                             ThemedComboBox {
                                 model: app.videoMonitorNames
                                 currentIndex: mainScroll.videoMonitorDraft
@@ -1722,7 +1908,8 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Output device")
-                            description: qsTr("System default is resolved when capture starts")
+                            description: app.sources.mode ? qsTr("Manage this source in Games.") : qsTr("System default is resolved when capture starts")
+                            enabled: app.sources.mode === 0
                             ThemedComboBox {
                                 width: 300
                                 model: app.audioOutputNames
@@ -1803,7 +1990,8 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Input device")
-                            description: qsTr("System default is resolved when capture starts")
+                            description: app.sources.mode ? qsTr("Manage this source in Games.") : qsTr("System default is resolved when capture starts")
+                            enabled: app.sources.mode === 0
                             ThemedComboBox {
                                 width: 300
                                 model: app.audioInputNames

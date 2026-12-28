@@ -93,6 +93,18 @@ SettingsValidator::Result SettingsValidator::validate(const AppSettings& input)
     note(clampValue(s.selectiveSave.lastDurationSeconds, 1, kMaxBufferSeconds,
                     "selectiveSave.lastDurationSeconds", result.warnings));
 
+    if (s.audio.talkKeyIndex < 0 || s.audio.talkKeyIndex > 8) {
+        s.audio.microphoneEnabled = false;
+        s.audio.talkKeyIndex = 0;
+        result.warnings.append(QStringLiteral("Invalid talk key, microphone disabled"));
+        note(true);
+    }
+    if (s.audio.processMode < 0 || s.audio.processMode > 2) {
+        s.audio.systemAudioEnabled = false;
+        s.audio.processMode = 0;
+        result.warnings.append(QStringLiteral("Invalid application audio mode, system audio disabled"));
+        note(true);
+    }
     note(clampValue(s.video.width, kMinCaptureDimension, kMaxCaptureDimension, "video.width", result.warnings));
     note(clampValue(s.video.height, kMinCaptureDimension, kMaxCaptureDimension, "video.height", result.warnings));
     note(snapFps(s.video.fps, result.warnings));

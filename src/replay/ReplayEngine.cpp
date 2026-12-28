@@ -59,6 +59,8 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
     m_throttleUntil = 0;
     m_busyStreak = 0;
     setMicrophoneVolume(config.microphoneVolume);
+    setTalkKey(config.talkKey);
+    m_talking = false;
     m_freshFrames.store(0, std::memory_order_relaxed);
     m_encoderRestarts.store(0, std::memory_order_relaxed);
     m_micLevel.store(0.0f, std::memory_order_relaxed);
@@ -141,6 +143,11 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                 AudioCaptureConfig inputConfig;
                 inputConfig.deviceId = microphone ? m_config.microphoneDeviceId : m_config.audioDeviceId;
                 inputConfig.microphone = microphone;
+                if (!microphone) {
+                    inputConfig.processId = m_config.audioPid;
+                    inputConfig.excludeProcess = m_config.excludeAudioPid;
+                    inputConfig.processName = m_config.audioProcessName;
+                }
                 inputConfig.synthesizeSilence = false;
                 auto callback = [this, microphone](const float* samples, int frames, int channels,
                                                    int rate, int64_t captureTimeNs) {
@@ -149,7 +156,14 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                     if (origin < 0) return;
                     const int64_t pts = static_cast<int64_t>(
                         static_cast<double>(captureTimeNs - origin) * m_config.audioSampleRate / 1e9);
-                    const float gain = microphone ? 1.0f : std::clamp(m_config.audioVolume, 0, 100) / 100.0f;
+                    float gain = std::clamp(m_config.audioVolume, 0, 100) / 100.0f;
+                    if (microphone) {
+                        // Gate at input time, before the mixer's delayed read.
+                        const auto key = m_talkKey.load(std::memory_order_relaxed);
+                        const bool open = !key || (GetAsyncKeyState(int(key)) & 0x8000);
+                        m_talking.store(open, std::memory_order_relaxed);
+                        gain = open ? 1.0f : 0.0f;
+                    }
                     if (!m_audioMixer->push(microphone ? 1 : 0, samples, frames, channels, rate, pts, gain))
                         DR_LOG_WARN("Could not resample audio input");
                 };
@@ -166,6 +180,12 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                 }
             };
             if (config.systemAudioEnabled) startInput(false);
+            if (config.audioPid && config.systemAudioEnabled && !m_audioCapture) {
+                if (error) *error = audioError;
+                stop();
+                m_buffer.reset();
+                return false;
+            }
             if (config.microphoneEnabled) startInput(true);
             // A second AAC stream is only useful when both sources opened.
             // Its contents are system sound alone for microphone-free exports.
@@ -194,6 +214,12 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
             }
         } else {
             DR_LOG_WARN("Audio encoder is unavailable: {}", audioError.toStdString());
+            if (config.systemAudioEnabled && config.audioPid) {
+                if (error) *error = audioError;
+                stop();
+                m_buffer.reset();
+                return false;
+            }
             m_audioBuffer.reset();
         }
     }

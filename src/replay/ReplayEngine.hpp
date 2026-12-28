@@ -55,6 +55,10 @@ struct ReplayEngineConfig {
     size_t memoryLimitBytes = 0;
 
     bool systemAudioEnabled = false;
+    unsigned audioPid = 0;
+    bool excludeAudioPid = false;
+    QString audioProcessName;
+    unsigned talkKey = 0;
     QString audioDeviceId;  // empty means the default render endpoint
     int audioSampleRate = 48000;
     int audioChannels = 2;
@@ -137,6 +141,8 @@ public:
     void setMicrophoneVolume(int percent) { m_microphoneVolume.store(percent, std::memory_order_relaxed); }
     bool microphoneActive() const;
     // Devices opened for this session, even if later disconnected.
+    bool talkActive() const { return m_talking.load(std::memory_order_relaxed); }
+    void setTalkKey(unsigned key) { m_talkKey = key; }
     bool recordedMicrophone() const { return bool(m_microphoneCapture); }
     bool recordedSystemAudio() const { return bool(m_audioCapture); }
     QString microphoneDeviceName() const;
@@ -196,6 +202,8 @@ private:
     std::atomic<bool> m_idle{false};
     std::atomic<bool> m_audioActive{false};
     mutable std::atomic<float> m_micLevel{0.0f};
+    std::atomic<unsigned> m_talkKey{0};
+    std::atomic<bool> m_talking{false};
     std::atomic<int> m_microphoneVolume{100};
     std::atomic<int64_t> m_videoOriginNs{-1};
     std::atomic<uint64_t> m_audioCallbacks{0};

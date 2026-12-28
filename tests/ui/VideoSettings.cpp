@@ -72,6 +72,18 @@ int main(int argc, char** argv)
         qt.processEvents();
         return view && view->grabWindow().save(QDir(previews).filePath(name + ".png"));
     };
+    CHECK_UI(window->setProperty("currentPage", "Games"));
+    qt.processEvents();
+    auto* talk = window->findChild<QObject*>("talkKey");
+    CHECK_UI(talk && talk->property("count").toInt() == 9);
+    CHECK_UI(QMetaObject::invokeMethod(talk, "activated", Q_ARG(int, 6)));
+    CHECK_UI(QMetaObject::invokeMethod(window, "applyCurrentPage"));
+    CHECK_UI(settings.load() && settings.settings().audio.talkKeyIndex == 6);
+    CHECK_UI(!app.applySources(-1, 0, 0, 0));
+    CHECK_UI(!app.applySources(0, 1, 0, 0));
+    CHECK_UI(!app.saveGame(-1, 60, 10, 0));
+    CHECK_UI(!app.removeGame(0));
+    CHECK_UI(preview("games"));
     CHECK_UI(window->setProperty("currentPage", "Replay/Buffer"));
     qt.processEvents();
     auto* estimate = window->findChild<QObject*>("historyEstimate");

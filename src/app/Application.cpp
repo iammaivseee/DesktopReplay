@@ -61,6 +61,18 @@ Application::Application(SettingsManager settings, QObject* parent)
             stopRecording();
         }
         if (m_replay && m_sampleTime.isValid() && m_sampleTime.elapsed() >= 1900) {
+            if (m_settings.settings().audio.processMode && m_settings.settings().audio.systemAudioEnabled
+                && (!m_replay->audioActive() || processFile(m_audioTarget.pid).compare(m_audioTarget.path, Qt::CaseInsensitive))) {
+                m_recordingError = tr("Application audio ended. Select the source again.");
+                stopRecording();
+                emit replayStatsChanged();
+                return;
+            }
+            if (selectGame()) {
+                restartRecording();
+                emit replayStatsChanged();
+                return;
+            }
             const auto count = m_replay->encodedFrames();
             m_encodedFps = (count - m_previousFrames) * 1000.0 / m_sampleTime.restart();
             m_previousFrames = count;
@@ -281,9 +293,15 @@ void Application::startReplayEngine(const QString& monitorId)
 {
 #ifdef DR_HAS_ENCODING
     m_recordingError.clear();
-    if (!m_capture.start(monitorId, &m_recordingError, [this](const MonitorInfo& monitor, ID3D11Device* device, QString* error) {
-            return prepareEncoder(monitor, device, error);
-        })) {
+    if (!resolveSources()) return;
+    selectGame();
+    const auto prepare = [this](const MonitorInfo& monitor, ID3D11Device* device, QString* error) {
+        return prepareEncoder(monitor, device, error);
+    };
+    const bool ok = m_settings.settings().video.backend == CaptureBackend::Wgc
+        ? m_capture.startWindow(m_windowTarget, m_captureCursor, &m_recordingError, prepare)
+        : m_capture.start(monitorId, &m_recordingError, prepare);
+    if (!ok) {
         DR_LOG_WARN("Replay buffer not started: {}", m_recordingError.toStdString());
     }
 #else
@@ -295,7 +313,13 @@ void Application::startReplayEngine(const QString& monitorId)
 #ifdef DR_HAS_ENCODING
 bool Application::prepareEncoder(const MonitorInfo& monitor, ID3D11Device* device, QString* error)
 {
-    const AppSettings& settings = m_settings.settings();
+    auto settings = m_settings.settings();
+    if (!m_runningGame.path.isEmpty()) {
+        settings.video.fps = m_runningGame.fps;
+        settings.video.preset = m_runningGame.preset;
+        settings.video.bitrateMbps = m_runningGame.bitrateMbps;
+        settings.video.maxBitrateMbps = 0;
+    }
     m_capture.setFrameRateLimit(settings.video.fps);
     ReplayEngineConfig config;
     config.captureVendorId = monitor.adapterVendorId;
@@ -303,6 +327,13 @@ bool Application::prepareEncoder(const MonitorInfo& monitor, ID3D11Device* devic
     config.codec = toString(settings.video.codec);
     config.size = settings.video.nativeResolution
         ? monitor.resolution : QSize(settings.video.width, settings.video.height);
+    if (settings.video.backend == CaptureBackend::Wgc) {
+        const auto bound = settings.video.nativeResolution ? QSize(7680, 4320) : config.size;
+        auto size = monitor.resolution;
+        if (size.width() > bound.width() || size.height() > bound.height())
+            size.scale(bound, Qt::KeepAspectRatio);
+        config.size = QSize(std::max(2, size.width() & ~1), std::max(2, size.height() & ~1));
+    }
     config.fps = settings.video.fps;
     config.bitrateKbps = settings.video.bitrateMbps * 1000;
     config.maxBitrateKbps = (settings.video.maxBitrateMbps > 0 ? settings.video.maxBitrateMbps : settings.video.bitrateMbps * 2) * 1000;
@@ -313,6 +344,13 @@ bool Application::prepareEncoder(const MonitorInfo& monitor, ID3D11Device* devic
     config.memoryLimitBytes =
         static_cast<size_t>(settings.replayBuffer.memoryLimitMiB) * 1024u * 1024u;
     config.systemAudioEnabled = settings.audio.systemAudioEnabled;
+    config.talkKey = talkVirtualKey(settings.audio.talkKeyIndex);
+    if (config.systemAudioEnabled && settings.audio.processMode) {
+        config.audioPid = m_audioTarget.pid;
+        config.excludeAudioPid = settings.audio.processMode == 2;
+        config.audioProcessName = (config.excludeAudioPid ? tr("Except %1") : tr("Only %1"))
+            .arg(QFileInfo(m_audioTarget.path).fileName());
+    }
     config.audioDeviceId =
         settings.audio.followDefaultDevice ? QString() : settings.audio.outputDeviceId;
     config.audioSampleRate = settings.audio.sampleRate;
@@ -922,7 +960,7 @@ QVariantMap Application::recordingStats() const
 {
 #ifdef DR_HAS_ENCODING
     if (m_replay) {
-        return {{"limitMiB", int(m_replay->effectiveLimit() >> 20)},
+        return {{"talking", m_replay->talkActive()}, {"limitMiB", int(m_replay->effectiveLimit() >> 20)},
                 {"total", m_replay->totalGpuLoad()}, {"load", m_replay->externalGpuLoad()}, {"target", m_replay->captureFps()},
                 {"encoded", m_encodedFps}, {"idle", m_replay->idle()},
                 {"busy", qulonglong(m_replay->busyFrames())},
@@ -930,7 +968,7 @@ QVariantMap Application::recordingStats() const
                 {"restarts", qulonglong(m_replay->encoderRestarts())}};
     }
 #endif
-    return {{"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
+    return {{"talking", false}, {"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
             {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
 }
 

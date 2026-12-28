@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "capture/AppWindow.hpp"
 
 #include "settings/AppSettings.hpp"
 #include "settings/SettingsManager.hpp"
@@ -13,6 +14,46 @@
 using namespace dr;
 
 namespace {
+
+TEST(GameSettings, PersistsWindowFilterKeyAndProfile)
+{
+    auto cfg = defaultSettings();
+    cfg.video.backend = CaptureBackend::Wgc;
+    cfg.video.windowPath = "C:/Games/Example.exe";
+    cfg.audio.talkKeyIndex = 6;
+    cfg.audio.processMode = 2;
+    cfg.audio.processPath = "C:/App/Music.exe";
+    cfg.games.append(GameProfile{cfg.video.windowPath, 45, 28, "adaptive"});
+    const auto saved = SettingsValidator::validate(settingsFromJson(settingsToJson(cfg))).settings;
+    EXPECT_EQ(saved.video.backend, CaptureBackend::Wgc);
+    EXPECT_EQ(saved.video.windowPath, cfg.video.windowPath);
+    EXPECT_EQ(saved.audio, cfg.audio);
+    EXPECT_EQ(saved.games, cfg.games);
+    EXPECT_TRUE(settingsFromJson({}).games.isEmpty());
+    EXPECT_EQ(settingsFromJson({}).audio.talkKeyIndex, 0);
+}
+
+TEST(GameSettings, InvalidFiltersFailClosed)
+{
+    auto cfg = defaultSettings();
+    cfg.audio.microphoneEnabled = true;
+    cfg.audio.talkKeyIndex = 111;
+    cfg.audio.processMode = -1;
+    auto saved = SettingsValidator::validate(cfg).settings;
+    EXPECT_FALSE(saved.audio.systemAudioEnabled);
+    EXPECT_FALSE(saved.audio.microphoneEnabled);
+}
+
+TEST(GameSettings, AmbiguousOrMissingWindowNeverSelectsAnotherDocument)
+{
+    AppWindow a{reinterpret_cast<HWND>(1), 11, "C:/Game.exe", "One"};
+    AppWindow b{reinterpret_cast<HWND>(2), 11, "C:/Game.exe", "Two"};
+    EXPECT_EQ(findWindow({a,b}, a.path).handle, nullptr);
+    EXPECT_EQ(findWindow({a,b}, a.path, b.handle).handle, b.handle);
+    EXPECT_EQ(findWindow({a}, b.path, b.handle).handle, nullptr);
+    EXPECT_EQ(findWindow({a}, "C:/game.exe").handle, a.handle);
+    EXPECT_EQ(findWindow({a}, "D:/game.exe").handle, nullptr);
+}
 
 TEST(PerformanceSettings, ProfilesAnd45FpsSurviveRoundTrip)
 {
