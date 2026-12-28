@@ -43,7 +43,7 @@ private:
     bool m_directGpu = false;
     bool m_hadCursor = false;
     QPoint m_lastPointer;
-    qint64 m_pointerKey = 0;
+    QImage m_lastCursor;
     bool m_delivered = false;
     bool m_tryNv12 = false;
     bool m_waitingForHostEncoder = false;

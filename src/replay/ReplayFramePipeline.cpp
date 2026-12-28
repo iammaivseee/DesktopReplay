@@ -154,12 +154,16 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
     const bool visible = captureCursor && frame.cursorVisible && !frame.cursorImage.isNull();
     if (frame.hasNewImage) m_gpuComposer.invalidateBackground();
     const QPoint pointer = QPoint(frame.cursorPosition.x, frame.cursorPosition.y) - frame.cursorHotspot;
-    const bool cursorChanged = visible != m_hadCursor
-        || (visible && (pointer != m_lastPointer || frame.cursorImage.cacheKey() != m_pointerKey));
-    if (m_delivered && !frame.hasNewImage && !cursorChanged) return;
+    // A repeated DXGI shape can have new storage but identical pixels. Compare
+    // pixels only on pointer-only events at the same position, never on motion.
+    if (m_delivered && !frame.hasNewImage && visible == m_hadCursor) {
+        if (!visible) return;
+        if (pointer == m_lastPointer && (frame.cursorImage.cacheKey() == m_lastCursor.cacheKey()
+                                       || frame.cursorImage == m_lastCursor)) return;
+    }
     m_hadCursor = visible;
     m_lastPointer = pointer;
-    m_pointerKey = frame.cursorImage.cacheKey();
+    m_lastCursor = visible ? frame.cursorImage : QImage{};
     m_delivered = false;
     QString error;
     if (m_captureDevice.Get() != frame.device.Get()) {

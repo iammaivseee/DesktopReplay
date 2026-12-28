@@ -92,6 +92,9 @@ int main(int argc, char** argv) {
     const int duration = pressure ? 26 : stress ? (app.arguments().contains("--soak") ? 180 : 36) : resume ? 8 : 6;
     const bool dirty = app.arguments().contains("--dirty");
     const bool duplicates = app.arguments().contains("--duplicates");
+    const bool refreshShape = app.arguments().contains("--refresh-shape");
+    const bool changeShape = app.arguments().contains("--change-shape");
+    if (refreshShape && (stress || !app.arguments().contains("--pointer-only") || duplicates)) return 33;
     if ((dirty || duplicates) && (stress || resume || formatSwitch || idle || legacy)) return 24;
     config.bufferSeconds = stress ? 5 : 10;
     if (stress) config.memoryLimitBytes = 8 * 1024 * 1024;
@@ -236,7 +239,12 @@ int main(int argc, char** argv) {
             if (rejectShort && i >= config.fps && i < config.fps + 4)
                 frame.texture = unsupported;
         }
-        frame.cursorPosition.x = duplicates ? 80 : 80 + (i * 4) % 1600;
+        frame.cursorPosition.x = (duplicates || refreshShape) ? 80 : 80 + (i * 4) % 1600;
+        if (refreshShape) {
+            // Simulate fresh DXGI shape buffers, including real changes at a fixed position.
+            frame.cursorImage = QImage(24,24,QImage::Format_ARGB32);
+            frame.cursorImage.fill(changeShape && (i/config.fps)%2 ? Qt::black : Qt::white);
+        }
         if (outside) frame.cursorPosition.x += 1920;
         if (edge) frame.cursorPosition.x = (i / config.fps) % 2 ? 1936 : 1912;
         if (stress) {
@@ -331,10 +339,14 @@ int main(int argc, char** argv) {
         if (!pipeline.partialFrames()) return 29;
     }
     if ((duplicates || (outside && pointerOnly)) && engine.freshFrames() != initialFresh) return 30;
+    if (refreshShape) {
+        const auto updates = engine.freshFrames() - initialFresh;
+        if (changeShape ? (updates < 5 || updates > 6) : updates != 0) return 34;
+    }
     if (edge && pointerOnly && engine.freshFrames()-initialFresh < 3) return 32;
     if (pointerOnly) {
         std::printf("Cursor region copies=%llu\n", pipeline.cursorRegionCopies());
-        if (!outside && !edge && !pipeline.cursorRegionCopies()) return 21;
+        if (!outside && !edge && !refreshShape && !pipeline.cursorRegionCopies()) return 21;
     }
     if (idle) {
         std::vector<dr::ReplayPacketPtr> frozen;
