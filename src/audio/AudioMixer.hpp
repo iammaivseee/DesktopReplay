@@ -20,6 +20,7 @@ public:
               int64_t startPts, float gain);
     std::vector<float> read(int64_t startPts, int frames);
     using Tracks = std::array<std::vector<float>, 2>;
+    static void mixIntoPrimary(Tracks& tracks);
     Tracks readSeparate(int64_t startPts, int frames);
     void readSeparate(int64_t startPts, int frames, Tracks& output);
 

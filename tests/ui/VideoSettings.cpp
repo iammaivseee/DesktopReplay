@@ -18,6 +18,7 @@
 #include <QElapsedTimer>
 #ifdef DR_HAS_ENCODING
 #include "replay/SnapshotExporter.hpp"
+#include "TestAudio.hpp"
 #endif
 #include <cstdio>
 
@@ -141,7 +142,18 @@ int main(int argc, char** argv)
         const auto info = encoder->streamInfo();
         CHECK_UI(encoder->finish(&error));
         const auto src = directory.filePath("Replay_2026-12-28_12-30-00_3s.mp4");
-        CHECK_UI(dr::exportSnapshotToMp4(video.snapshotLastSeconds(3), info, src, &error));
+        const auto packets = video.snapshotLastSeconds(3);
+        CHECK_UI(fixture::movie(src, packets, info, true, 100));
+        const auto system = fixture::decode(src, 0), mic = fixture::decode(src, 1);
+        CHECK_UI(fixture::level(system, 600) > 0.03 && fixture::level(system, 1000) < 0.001);
+        CHECK_UI(fixture::level(mic, 1000) > 0.02 && fixture::level(mic, 600) < 0.001);
+        const auto mergedFile = destinations.filePath("merged.mkv");
+        CHECK_UI(fixture::movie(mergedFile, packets, info, false, 100));
+        const auto mix = fixture::decode(mergedFile, 0);
+        CHECK_UI(fixture::level(mix, 600) > 0.03 && fixture::level(mix, 1000) > 0.02);
+        CHECK_UI(fixture::decode(mergedFile, 1).isEmpty());
+        auto* sound = window->findChild<QObject*>("playerSound");
+        CHECK_UI(sound && sound->setProperty("muted", true));
         CHECK_UI(QFile::copy(src, directory.filePath("other.mp4")));
         CHECK_UI(QFile::copy(src, directory.filePath("hidden.mp4.part")));
         lib->refresh();

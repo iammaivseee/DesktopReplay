@@ -126,28 +126,29 @@ TEST(ReplaySelection, MatchesInstantSaveOnKeyframeBoundaryWithSkippedFrames)
     EXPECT_DOUBLE_EQ(dr::frozenReplayDuration(selected), 2.0);
 }
 
-TEST(ReplaySelection, ExcludingMicrophoneNeverFallsBackToMixedAudio)
+TEST(ReplaySelection, SelectsIndependentSystemAndMicrophoneTracks)
 {
-    dr::ReplayBuffer video, mix(1, 48000, false), system(1, 48000, false);
+    dr::ReplayBuffer video, mic(1, 48000, false), system(1, 48000, false);
     videoFrames(video, 0, 60);
     for (int pts : {0, 48000, 49024, 95900}) {
-        push(mix, pts, 1024, true, 0);
+        push(mic, pts, 1024, true, 0);
         push(system, pts, 1024, true, 0);
     }
     dr::ReplayExportJob frozen;
     frozen.packets = video.snapshotLastSeconds(100);
-    frozen.audioPackets = mix.snapshotFromPts(0);
-    frozen.micPackets = system.snapshotFromPts(0);
+    frozen.audioPackets = system.snapshotFromPts(0);
+    frozen.micPackets = mic.snapshotFromPts(0);
     const auto chosen = dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::SystemOnly);
     ASSERT_EQ(chosen.audioPackets.size(), 2u);
-    EXPECT_EQ(chosen.audioPackets.front(), frozen.micPackets[1]);
-    EXPECT_EQ(chosen.audioPackets.back(), frozen.micPackets[2]);
+    EXPECT_EQ(chosen.audioPackets.front(), frozen.audioPackets[1]);
+    EXPECT_EQ(chosen.audioPackets.back(), frozen.audioPackets[2]);
     EXPECT_TRUE(chosen.micPackets.empty());
-    const auto mixed = dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::Primary);
-    ASSERT_EQ(mixed.audioPackets.size(), 2u);
-    EXPECT_EQ(mixed.audioPackets.front(), frozen.audioPackets[1]);
-    EXPECT_TRUE(mixed.micPackets.empty());
-    frozen.micPackets.clear();
+    const auto both = dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::Both);
+    ASSERT_EQ(both.audioPackets.size(), 2u);
+    EXPECT_EQ(both.audioPackets.front(), frozen.audioPackets[1]);
+    ASSERT_EQ(both.micPackets.size(), 2u);
+    EXPECT_EQ(both.micPackets.front(), frozen.micPackets[1]);
+    frozen.audioPackets.clear();
     EXPECT_TRUE(dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::SystemOnly).audioPackets.empty());
     EXPECT_TRUE(dr::selectFrozenReplay(frozen, 1, dr::ReplayAudioChoice::Silent).audioPackets.empty());
 }

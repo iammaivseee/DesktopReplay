@@ -1,4 +1,5 @@
 #include "replay/ReplayEngine.hpp"
+#include "audio/RecordingAudio.hpp"
 #include "audio/VoiceProcessor.hpp"
 #include "audio/MicrophoneGain.hpp"
 
@@ -188,15 +189,15 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
             }
             if (config.microphoneEnabled) startInput(true);
             // A second AAC stream is only useful when both sources opened.
-            // Its contents are system sound alone for microphone-free exports.
+            // The primary track stays system-only, the second is processed microphone.
             if (!config.mergeAudio && m_audioCapture && m_microphoneCapture) {
-                m_systemOnlyBuffer = std::make_unique<ReplayBuffer>(1, config.audioSampleRate, false);
+                m_micOnlyBuffer = std::make_unique<ReplayBuffer>(1, config.audioSampleRate, false);
                 audioConfig.onPacket = [this](const AVPacket& packet) {
-                    m_systemOnlyBuffer->push(packet, m_clock.nsecsElapsed(), 1);
-                    m_systemOnlyBuffer->trim(m_duration.load(), size_t{64} * 1024u * 1024u);
+                    m_micOnlyBuffer->push(packet, m_clock.nsecsElapsed(), 1);
+                    m_micOnlyBuffer->trim(m_duration.load(), size_t{64} * 1024u * 1024u);
                 };
-                m_systemOnlyEncoder = AudioEncoder::create(audioConfig, &audioError);
-                if (!m_systemOnlyEncoder) {
+                m_micOnlyEncoder = AudioEncoder::create(audioConfig, &audioError);
+                if (!m_micOnlyEncoder) {
                     if (error) *error = audioError;
                     stop();
                     m_buffer.reset();
@@ -258,12 +259,12 @@ void ReplayEngine::stop()
         m_audioCapture.reset();
     }
     m_audioMixer.reset();
-    if (m_systemOnlyEncoder) {
+    if (m_micOnlyEncoder) {
         QString micError;
-        if (!m_systemOnlyEncoder->finish(&micError)) DR_LOG_WARN("System-only encoder flush failed: {}", micError.toStdString());
-        m_systemOnlyEncoder.reset();
+        if (!m_micOnlyEncoder->finish(&micError)) DR_LOG_WARN("Microphone encoder flush failed: {}", micError.toStdString());
+        m_micOnlyEncoder.reset();
     }
-    m_systemOnlyBuffer.reset();
+    m_micOnlyBuffer.reset();
     if (m_audioEncoder) {
         QString audioError;
         if (!m_audioEncoder->finish(&audioError)) {
@@ -311,7 +312,7 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
         if (!m_buffer) return;
         m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
         m_buffer->trimWithAudio(m_duration.load(), m_limitBytes.load(),
-                                m_audioBuffer.get(), m_systemOnlyBuffer.get());
+                                m_audioBuffer.get(), m_micOnlyBuffer.get());
     };
     auto encoder = VideoEncoder::create(c, error);
     if (!encoder && !device && m_config.preferredEncoder.isEmpty() && m_config.codec != "h264") {
@@ -455,7 +456,7 @@ void ReplayEngine::audioLoop()
                 nextPts = (horizon / block - 20) * block;
                 QString error;
                 if (!m_audioEncoder->resumeAt(nextPts, &error)
-                    || (m_systemOnlyEncoder && !m_systemOnlyEncoder->resumeAt(nextPts, &error))) {
+                    || (m_micOnlyEncoder && !m_micOnlyEncoder->resumeAt(nextPts, &error))) {
                     DR_LOG_WARN("Cannot resume audio: {}", error.toStdString());
                     m_audioActive.store(false, std::memory_order_relaxed);
                     return;
@@ -464,27 +465,17 @@ void ReplayEngine::audioLoop()
             while (nextPts + block <= horizon && !m_audioStop.load(std::memory_order_relaxed)) {
                 m_audioMixer->readSeparate(nextPts, block, tracks);
                 voice.process(tracks[0], tracks[1]);
-                if (m_microphoneCapture) {
-                    const float peak = applyMicrophoneVolume(tracks[1], m_microphoneVolume.load(std::memory_order_relaxed));
-                    float previous = m_micLevel.load(std::memory_order_relaxed);
-                    while (peak > previous && !m_micLevel.compare_exchange_weak(previous, peak, std::memory_order_relaxed)) {}
-                }
                 QString error;
-                // Keep a system-only version for selective exports before mixing.
-                if (m_systemOnlyEncoder && !m_systemOnlyEncoder->encode(tracks[0].data(), block, m_config.audioChannels,
-                                                        m_config.audioSampleRate, nextPts, &error)) {
-                    DR_LOG_WARN("System-only encoding failed: {}", error.toStdString());
+                float peak = 0;
+                if (!encodeRecordingAudio(tracks, bool(m_microphoneCapture), m_microphoneVolume.load(),
+                                          block, m_config.audioChannels, m_config.audioSampleRate, nextPts,
+                                          *m_audioEncoder, m_micOnlyEncoder.get(), peak, &error)) {
+                    DR_LOG_WARN("Audio encoding failed: {}", error.toStdString());
                     m_audioActive.store(false, std::memory_order_relaxed);
                     return;
                 }
-                for (size_t i = 0; i < tracks[0].size(); ++i)
-                    tracks[0][i] = std::clamp(tracks[0][i] + tracks[1][i], -1.0f, 1.0f);
-                if (!m_audioEncoder->encode(tracks[0].data(), block, m_config.audioChannels,
-                                           m_config.audioSampleRate, nextPts, &error)) {
-                    DR_LOG_WARN("Audio mix encoding failed: {}", error.toStdString());
-                    m_audioActive.store(false, std::memory_order_relaxed);
-                    return;
-                }
+                float previous = m_micLevel.load(std::memory_order_relaxed);
+                while (peak > previous && !m_micLevel.compare_exchange_weak(previous, peak, std::memory_order_relaxed)) {}
                 nextPts += block;
             }
         }
@@ -646,9 +637,9 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
                                            VideoStreamInfo* streamInfo,
                                            std::vector<ReplayPacketPtr>* audioPackets,
                                            AudioStreamInfo* audioInfo, int64_t* audioStartPts,
-                                           QString* error, std::vector<ReplayPacketPtr>* systemOnlyPackets) const
+                                           QString* error, std::vector<ReplayPacketPtr>* micPackets) const
 {
-    if (systemOnlyPackets) systemOnlyPackets->clear();
+    if (micPackets) micPackets->clear();
     if (error != nullptr) {
         error->clear();
     }
@@ -694,14 +685,14 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
         // include encoder latency and must not shift the audio cut.
         const int64_t audioCutoff = snapshot.front()->packet->pts * m_config.audioSampleRate / m_config.fps;
         *audioPackets = m_audioBuffer->snapshotFromPts(audioCutoff);
-        if (systemOnlyPackets && m_systemOnlyBuffer) *systemOnlyPackets = m_systemOnlyBuffer->snapshotFromPts(audioCutoff);
+        if (micPackets && m_micOnlyBuffer) *micPackets = m_micOnlyBuffer->snapshotFromPts(audioCutoff);
         const auto* last = snapshot.back()->packet;
         const int64_t audioEnd = (last->pts + std::max<int64_t>(1, last->duration))
             * m_config.audioSampleRate / m_config.fps;
         std::erase_if(*audioPackets, [audioEnd](const ReplayPacketPtr& stored) {
             return stored->packet->pts + std::max<int64_t>(1, stored->packet->duration) > audioEnd;
         });
-        if (systemOnlyPackets) std::erase_if(*systemOnlyPackets, [audioEnd](const ReplayPacketPtr& stored) {
+        if (micPackets) std::erase_if(*micPackets, [audioEnd](const ReplayPacketPtr& stored) {
             return stored->packet->pts + std::max<int64_t>(1, stored->packet->duration) > audioEnd;
         });
         const ReplayBufferStats audioStats = m_audioBuffer->stats();
@@ -743,7 +734,7 @@ ReplayBufferStats ReplayEngine::stats() const
     }
     auto result = m_buffer->stats();
     if (m_audioBuffer) result.memoryBytes += m_audioBuffer->stats().memoryBytes;
-    if (m_systemOnlyBuffer) result.memoryBytes += m_systemOnlyBuffer->stats().memoryBytes;
+    if (m_micOnlyBuffer) result.memoryBytes += m_micOnlyBuffer->stats().memoryBytes;
     return result;
 }
 

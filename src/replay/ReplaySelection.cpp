@@ -67,11 +67,8 @@ ReplayExportJob selectFrozenReplay(const ReplayExportJob& snapshot, double secon
                 destination.push_back(*it);
         }
     };
-    // In a frozen selection the auxiliary list holds the system-only mix.
-    // Never fall back to the mixed track if the user excluded the microphone.
-    if (audio == ReplayAudioChoice::SystemOnly) {
-        selectAudio(snapshot.micPackets, result.audioPackets);
-    } else if (audio != ReplayAudioChoice::Silent) {
+    // In separate mode the primary AAC stream contains no microphone samples.
+    if (audio != ReplayAudioChoice::Silent) {
         selectAudio(snapshot.audioPackets, result.audioPackets);
         if (audio == ReplayAudioChoice::Both) selectAudio(snapshot.micPackets, result.micPackets);
     }

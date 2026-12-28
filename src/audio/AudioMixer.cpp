@@ -83,9 +83,14 @@ bool AudioMixer::push(int source, const float* samples, int frames, int channels
 std::vector<float> AudioMixer::read(int64_t startPts, int frames)
 {
     auto tracks = readSeparate(startPts, frames);
+    mixIntoPrimary(tracks);
+    return std::move(tracks[0]);
+}
+
+void AudioMixer::mixIntoPrimary(Tracks& tracks)
+{
     for (size_t i = 0; i < tracks[0].size(); ++i)
         tracks[0][i] = std::clamp(tracks[0][i] + tracks[1][i], -1.0f, 1.0f);
-    return std::move(tracks[0]);
 }
 
 std::array<std::vector<float>, 2> AudioMixer::readSeparate(int64_t startPts, int frames)

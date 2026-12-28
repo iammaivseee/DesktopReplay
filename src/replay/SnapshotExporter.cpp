@@ -159,6 +159,8 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
             return fail(QStringLiteral("Cannot create the microphone audio stream"));
         }
         micStream->time_base = audioStream->time_base;
+        av_dict_set(&micStream->metadata, "handler_name", "Microphone", 0);
+        av_dict_set(&audioStream->metadata, "handler_name", "System audio", 0);
         av_dict_set(&micStream->metadata, "title", "Microphone", 0);
         av_dict_set(&audioStream->metadata, "title", "System audio", 0);
     }

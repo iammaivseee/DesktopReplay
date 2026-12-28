@@ -1452,7 +1452,7 @@ ApplicationWindow {
                                 objectName: "clipPlayer"
                                 source: gallery.selected ? gallery.selected.url : ""
                                 videoOutput: preview
-                                audioOutput: AudioOutput { id: sound; volume: 0.6 }
+                                audioOutput: AudioOutput { id: sound; objectName: "playerSound"; volume: 0.6 }
                                 onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
                                 onPlayingChanged: if (playing) {
                                     gallery.showCover = false

@@ -57,7 +57,7 @@ public:
     // Drops the oldest complete GOPs until both limits are satisfied. For a
     // non-GOP-aligned buffer it drops individual packets.
     void trim(double maxDurationSeconds, size_t maxMemoryBytes);
-    // Share the live history budget across video, mixed and optional system-only AAC.
+    // Share the live history budget across video, primary and optional microphone AAC.
     void trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mixed, ReplayBuffer* systemOnly);
 
     // Returns a decodable range covering at least the requested duration. The

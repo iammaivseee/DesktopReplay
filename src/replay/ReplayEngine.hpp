@@ -127,7 +127,7 @@ public:
                                  VideoStreamInfo* streamInfo,
                                  std::vector<ReplayPacketPtr>* audioPackets,
                                  AudioStreamInfo* audioInfo, int64_t* audioStartPts,
-                                 QString* error, std::vector<ReplayPacketPtr>* systemOnlyPackets = nullptr) const;
+                                 QString* error, std::vector<ReplayPacketPtr>* micPackets = nullptr) const;
 
     ReplayBufferStats stats() const;
     QString encoderName() const;
@@ -169,8 +169,8 @@ private:
 
     std::unique_ptr<ReplayBuffer> m_audioBuffer;
     std::unique_ptr<AudioEncoder> m_audioEncoder;
-    std::unique_ptr<ReplayBuffer> m_systemOnlyBuffer;
-    std::unique_ptr<AudioEncoder> m_systemOnlyEncoder;
+    std::unique_ptr<ReplayBuffer> m_micOnlyBuffer;
+    std::unique_ptr<AudioEncoder> m_micOnlyEncoder;
     std::unique_ptr<WasapiLoopback> m_audioCapture;
     std::unique_ptr<WasapiLoopback> m_microphoneCapture;
     std::unique_ptr<AudioMixer> m_audioMixer;

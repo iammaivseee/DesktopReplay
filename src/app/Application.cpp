@@ -924,7 +924,7 @@ bool Application::saveSelectiveReplay(double seconds, bool includeMicrophone)
         emit replaySaveFinished(false, tr("To save without the microphone, turn off audio merging."), {});
         return false;
     }
-    const auto audio = includeMicrophone || !m_selectionHasMicrophone ? ReplayAudioChoice::Primary
+    const auto audio = includeMicrophone || !m_selectionHasMicrophone ? ReplayAudioChoice::Both
         : m_selectionHasSystem ? ReplayAudioChoice::SystemOnly : ReplayAudioChoice::Silent;
     ReplayExportJob job = selectFrozenReplay(*m_selection, seconds, audio);
     if (audio == ReplayAudioChoice::SystemOnly && job.audioPackets.empty()) {
@@ -1216,12 +1216,12 @@ bool Application::saveReplay(double seconds)
     // the queue must not move the end of the clip.
     std::vector<ReplayPacketPtr> packets;
     VideoStreamInfo streamInfo;
-    std::vector<ReplayPacketPtr> audioPackets;
+    std::vector<ReplayPacketPtr> audioPackets, micPackets;
     AudioStreamInfo audioInfo;
     int64_t audioStartPts = 0;
     QString error;
     if (!m_replay->createSnapshotWithAudio(seconds, &packets, &streamInfo, &audioPackets,
-                                           &audioInfo, &audioStartPts, &error)) {
+                                           &audioInfo, &audioStartPts, &error, &micPackets)) {
         DR_LOG_WARN("Replay snapshot failed: {}", error.toStdString());
         emit replaySaveFinished(false, tr("Snapshot failed: %1").arg(error), QString());
         return false;
@@ -1231,7 +1231,7 @@ bool Application::saveReplay(double seconds)
     job.packets = std::move(packets);
     job.streamInfo = streamInfo;
     job.audioPackets = std::move(audioPackets);
-    // Instant saves use the mixed track, playable by default.
+    job.micPackets = std::move(micPackets);
     job.audioInfo = audioInfo;
     job.audioStartPts = audioStartPts;
     job.requestedSeconds = seconds;
