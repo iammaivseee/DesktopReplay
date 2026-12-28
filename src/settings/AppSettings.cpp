@@ -128,7 +128,7 @@ QList<int> readIntList(const QJsonObject& object, QLatin1StringView key, const Q
         }
         result.append(static_cast<int>(entry.toDouble()));
     }
-    return result.isEmpty() ? fallback : result;
+    return result;
 }
 
 QJsonObject readObject(const QJsonObject& root, QLatin1StringView key)

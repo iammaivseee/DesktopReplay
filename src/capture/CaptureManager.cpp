@@ -106,7 +106,7 @@ bool CaptureManager::start(const QString& monitorId, QString* error, PrepareCons
 
     QString reason;
     auto capture = DxgiCapture::create(monitor, &reason);
-    if (!capture || (prepare && !prepare(monitor, &reason))) {
+    if (!capture || (prepare && !prepare(monitor, capture->device(), &reason))) {
         setState(CaptureState::Error, reason);
         if (error) *error = reason;
         return false;

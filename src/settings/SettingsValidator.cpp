@@ -1,5 +1,6 @@
 #include "settings/SettingsValidator.hpp"
 #include "audio/MicrophoneGain.hpp"
+#include "settings/ReplayPresets.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,29 +40,28 @@ bool clampValue(T& value, T low, T high, const char* name, QStringList& warnings
 
 bool snapFps(int& fps, QStringList& warnings)
 {
-    static constexpr int supported[] = {30, 60};
+    static constexpr int supported[] = {30, 45, 60};
     if (std::find(std::begin(supported), std::end(supported), fps) == std::end(supported)) {
         const int original = fps;
-        fps = (fps <= 45) ? 30 : 60;
+        fps = fps < 38 ? 30 : fps < 53 ? 45 : 60;
         warnings.append(QStringLiteral("Unsupported frame rate %1 replaced with %2").arg(original).arg(fps));
         return true;
     }
     return false;
 }
 
-bool normalizePresets(QList<int>& presets, QStringList& warnings)
+bool normalizePresets(SelectiveSaveSettings& selection, QStringList& warnings)
 {
+    auto& presets = selection.presetsSeconds;
     QList<int> normalized;
     for (int value : presets) {
         value = std::clamp(value, 1, kMaxBufferSeconds);
-        if (!normalized.contains(value)) {
-            normalized.append(value);
-        }
+        if (!normalized.contains(value)) normalized.append(value);
+        if (normalized.size() == kMaxReplayPresets) break;
     }
-    if (normalized.isEmpty()) {
+    if (normalized.isEmpty() && !selection.customDurationEnabled && !selection.saveEntireBufferEnabled)
         normalized = AppSettings{}.selectiveSave.presetsSeconds;
-    }
-    std::sort(normalized.begin(), normalized.end());
+    // Keep insertion order so adding a duration preserves the existing keys.
     if (normalized != presets) {
         presets = normalized;
         warnings.append(QStringLiteral("Replay save presets were normalized"));
@@ -87,7 +87,7 @@ SettingsValidator::Result SettingsValidator::validate(const AppSettings& input)
 
     note(clampValue(s.instantSave.durationSeconds, 1, kMaxBufferSeconds, "instantSave.durationSeconds",
                     result.warnings));
-    note(normalizePresets(s.selectiveSave.presetsSeconds, result.warnings));
+    note(normalizePresets(s.selectiveSave, result.warnings));
     note(clampValue(s.selectiveSave.menuTimeoutSeconds, 5, 120, "selectiveSave.menuTimeoutSeconds",
                     result.warnings));
     note(clampValue(s.selectiveSave.lastDurationSeconds, 1, kMaxBufferSeconds,
@@ -96,6 +96,11 @@ SettingsValidator::Result SettingsValidator::validate(const AppSettings& input)
     note(clampValue(s.video.width, kMinCaptureDimension, kMaxCaptureDimension, "video.width", result.warnings));
     note(clampValue(s.video.height, kMinCaptureDimension, kMaxCaptureDimension, "video.height", result.warnings));
     note(snapFps(s.video.fps, result.warnings));
+    if (s.video.preset != profileName(performanceProfile(s.video.preset))) {
+        s.video.preset = QStringLiteral("balanced");
+        result.warnings.append(QStringLiteral("Unknown video performance profile, using balanced"));
+        note(true);
+    }
     note(clampValue(s.video.bitrateMbps, 1, 200, "video.bitrateMbps", result.warnings));
 
     if (s.video.maxBitrateMbps != 0) {

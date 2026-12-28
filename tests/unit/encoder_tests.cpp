@@ -32,10 +32,26 @@ extern "C" {
 
 using namespace dr;
 
-TEST(VideoEncoder, RateControlModesAtBothFrameRates)
+TEST(ReplayEncoderChoice, AdaptiveLoadRequiresSustainedPressureAndRecovers)
+{
+    LoadHysteresis state;
+    EXPECT_FALSE(state.update(100));
+    EXPECT_FALSE(state.update(90));
+    EXPECT_FALSE(state.update(94));
+    EXPECT_TRUE(state.update(96));
+    EXPECT_TRUE(state.update(86));
+    EXPECT_TRUE(state.update(75));
+    EXPECT_TRUE(state.update(80));
+    EXPECT_FALSE(state.update(82));
+    EXPECT_FALSE(state.update(99));
+    EXPECT_TRUE(state.update(99));
+    EXPECT_FALSE(state.update(-1));
+}
+
+TEST(VideoEncoder, RateControlModesAtAllFrameRates)
 {
     for (const int mode : {0, 1, 2}) {
-        for (const int fps : {30, 60}) {
+        for (const int fps : {30, 45, 60}) {
             QTemporaryDir directory;
             VideoEncoderConfig config;
             config.outputPath = directory.filePath("rate.mp4");

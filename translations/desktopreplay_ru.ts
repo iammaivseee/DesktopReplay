@@ -2,6 +2,31 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>%1 min %2 s</source><translation>%1 мин %2 с</translation></message>
+        <message><source>+ Add</source><translation>+ Добавить</translation></message>
+        <message><source>Add</source><translation>Добавить</translation></message>
+        <message><source>New duration</source><translation>Новая длительность</translation></message>
+        <message><source>Edit duration</source><translation>Изменить длительность</translation></message>
+        <message><source>Edit</source><translation>Изменить</translation></message>
+        <message><source>Seconds</source><translation>Секунды</translation></message>
+        <message><source>Minutes</source><translation>Минуты</translation></message>
+        <message><source>sec</source><translation>сек</translation></message>
+        <message><source>min</source><translation>мин</translation></message>
+        <message><source>Use 0–59 seconds with minutes.</source><translation>Если указаны минуты, введите от 0 до 59 секунд.</translation></message>
+        <message><source>From 1 second to 30 minutes</source><translation>От 1 секунды до 30 минут</translation></message>
+        <message><source>Limit reached. Remove a duration to add another.</source><translation>Чтобы добавить новый вариант, удалите один из списка.</translation></message>
+        <message><source>Choose a duration with its number key.</source><translation>Цифра на карточке — клавиша быстрого выбора.</translation></message>
+        <message><source>Remove %1</source><translation>Удалить %1</translation></message>
+        <message><source>Add your first duration</source><translation>Добавьте первую длительность</translation></message>
+        <message><source>This duration is already in the list.</source><translation>Такая длительность уже есть в списке.</translation></message>
+        <message><source>Quick durations</source><translation>Быстрый выбор</translation></message>
+        <message><source>Performance profile</source><translation>Профиль производительности</translation></message>
+        <message><source>Economy</source><translation>Экономичный</translation></message>
+        <message><source>Balanced</source><translation>Сбалансированный</translation></message>
+        <message><source>Adaptive</source><translation>Адаптивный</translation></message>
+        <message><source>Faster encoding on supported hardware. Fine details may be softer.</source><translation>Ускоряет кодирование на совместимых видеокартах. Мелкие детали могут быть менее чёткими.</translation></message>
+        <message><source>Keeps the selected frame rate unless recording falls behind.</source><translation>Сохраняет выбранную частоту кадров, пока запись успевает за захватом.</translation></message>
+        <message><source>Temporarily lowers recording FPS under sustained 3D load on the display GPU.</source><translation>Временно снижает FPS записи при высокой нагрузке на 3D-блок видеокарты монитора.</translation></message>
         <message><source>Video codec</source><translation>Видеокодек</translation></message>
         <message><source>HEVC and AV1 need hardware support. Lower the bitrate to use less memory.</source><translation>Для HEVC и AV1 нужна аппаратная поддержка. Чтобы уменьшить расход ОЗУ, снизьте битрейт.</translation></message>
         <message><source>Could not start this codec. Try another encoder or H.264.</source><translation>Не удалось запустить кодек. Выберите другой кодировщик или H.264.</translation></message>
@@ -103,26 +128,7 @@
             <source>%1 s</source>
             <translation>%1 с</translation>
         </message>
-        <message>
-            <location filename="../ui/Main.qml" line="257" />
-            <source>Up to 12 presets, in seconds, separated by commas. Range: 1–1800.</source>
-            <translation>До 12 вариантов в секундах через запятую. Диапазон: 1–1800.</translation>
-        </message>
-        <message>
-            <location filename="../ui/Main.qml" line="266" />
-            <source>Replay presets in seconds</source>
-            <translation>Варианты длительности в секундах</translation>
-        </message>
-        <message>
-            <location filename="../ui/Main.qml" line="277" />
-            <source>Save presets</source>
-            <translation>Сохранить варианты</translation>
-        </message>
-        <message>
-            <location filename="../ui/Main.qml" line="281" />
-            <source>Presets saved</source>
-            <translation>Варианты сохранены</translation>
-        </message>
+
         <message>
             <location filename="../ui/Main.qml" line="286" />
             <location filename="../ui/Main.qml" line="1115" />
@@ -139,11 +145,7 @@
             <source>%1 s available · end fixed at menu opening</source>
             <translation>Доступно %1 с · конец зафиксирован при открытии меню</translation>
         </message>
-        <message>
-            <location filename="../ui/Main.qml" line="393" />
-            <source>Quick durations · press 1–9 (0 selects preset 10)</source>
-            <translation>Быстрый выбор · нажмите 1–9 (0 выбирает вариант 10)</translation>
-        </message>
+
         <message>
             <location filename="../ui/Main.qml" line="418" />
             <source>Custom</source>
@@ -819,6 +821,11 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>This duration is already in the list.</source><translation>Такая длительность уже есть в списке.</translation></message>
+        <message><source>You can keep up to 10 durations.</source><translation>Можно сохранить до 10 длительностей.</translation></message>
+        <message><source>This duration has already been removed.</source><translation>Эта длительность уже удалена.</translation></message>
+        <message><source>Keep one duration when both other choices are disabled.</source><translation>Оставьте хотя бы одну длительность, пока другие варианты отключены.</translation></message>
+        <message><source>Enter a duration between 1 second and 30 minutes.</source><translation>Введите длительность от 1 секунды до 30 минут.</translation></message>
         <message><source>System-only audio is unavailable. Try again after the buffer has recorded audio.</source><translation>Системный звук без микрофона недоступен. Повторите попытку после записи звука в буфер.</translation></message>
         <message><source>To save without the microphone, turn off audio merging.</source><translation>Для сохранения без микрофона отключите объединение звука.</translation></message>
         <message><source>Replay saved</source><translation>Запись сохранена!</translation></message>

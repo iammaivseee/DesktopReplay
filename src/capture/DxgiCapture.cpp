@@ -83,6 +83,7 @@ bool DxgiCapture::createDuplication(QString* error)
     }
 
     m_duplication.Reset();
+    m_firstFrame = true;
     result = output1->DuplicateOutput(m_context->device(), &m_duplication);
     if (FAILED(result) || !m_duplication) {
         if (error != nullptr) {
@@ -163,7 +164,8 @@ CaptureStatus DxgiCapture::acquire(int timeoutMs, CaptureFrame& frame, QString* 
     frame.deviceContext = m_context->context();
     frame.captureTimeNs = monotonicNowNs();
     frame.accumulatedFrames = frameInfo.AccumulatedFrames;
-    frame.hasNewImage = frameInfo.LastPresentTime.QuadPart != 0;
+    frame.hasNewImage = m_firstFrame || frameInfo.LastPresentTime.QuadPart != 0;
+    m_firstFrame = false;
 
     if (includeRects) readMetadata(frameInfo, frame);
     readCursor(frameInfo, frame);

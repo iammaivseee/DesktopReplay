@@ -39,6 +39,7 @@ struct VideoEncoderConfig {
     int quality = 23;
     int rateControl = 0; // 0 CBR, 1 VBR, 2 CQP
     int gopSeconds = 2;
+    bool economy = false;
     // Preferred hardware encoder. If it cannot be opened, the encoder falls back
     // to h264_qsv and finally libx264.
     QString preferredEncoder = QStringLiteral("h264_nvenc");

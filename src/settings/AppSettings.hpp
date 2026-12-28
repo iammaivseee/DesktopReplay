@@ -1,5 +1,6 @@
 #pragma once
 
+#include "settings/PerformanceProfile.hpp"
 #include <QJsonObject>
 #include <QList>
 #include <QString>

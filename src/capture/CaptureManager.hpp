@@ -59,7 +59,7 @@ public:
 
     // Open DXGI on the display adapter before any external encoder selects
     // a different GPU. Start delivering frames only when the consumer is ready.
-    using PrepareConsumer = std::function<bool(const MonitorInfo&, QString*)>;
+    using PrepareConsumer = std::function<bool(const MonitorInfo&, ID3D11Device*, QString*)>;
     bool start(const QString& monitorId, QString* error, PrepareConsumer prepare = {});
     void stop();
 

@@ -14,6 +14,21 @@ using namespace dr;
 
 namespace {
 
+TEST(PerformanceSettings, ProfilesAnd45FpsSurviveRoundTrip)
+{
+    for (auto profile : {PerformanceProfile::Economy, PerformanceProfile::Balanced, PerformanceProfile::Adaptive}) {
+        auto cfg = defaultSettings();
+        cfg.video.fps = 45;
+        cfg.video.preset = profileName(profile);
+        auto result = SettingsValidator::validate(settingsFromJson(settingsToJson(cfg)));
+        EXPECT_EQ(result.settings.video.fps, 45);
+        EXPECT_EQ(performanceProfile(result.settings.video.preset), profile);
+    }
+    auto invalid = defaultSettings();
+    invalid.video.preset = "unknown";
+    EXPECT_EQ(SettingsValidator::validate(invalid).settings.video.preset, "balanced");
+}
+
 void expectSameSettings(const AppSettings& actual, const AppSettings& expected)
 {
     EXPECT_EQ(actual.general.theme, expected.general.theme);
@@ -39,6 +54,7 @@ void expectSameSettings(const AppSettings& actual, const AppSettings& expected)
     EXPECT_EQ(actual.video.width, expected.video.width);
     EXPECT_EQ(actual.video.height, expected.video.height);
     EXPECT_EQ(actual.video.fps, expected.video.fps);
+    EXPECT_EQ(actual.video.preset, expected.video.preset);
     EXPECT_EQ(actual.video.codec, expected.video.codec);
     EXPECT_EQ(actual.video.encoder, expected.video.encoder);
     EXPECT_EQ(actual.video.bitrateMbps, expected.video.bitrateMbps);
@@ -161,7 +177,7 @@ TEST(SettingsValidatorTest, ClampsOutOfRangeValues)
     AppSettings input = defaultSettings();
     input.replayBuffer.maxDurationSeconds = 99999;
     input.replayBuffer.memoryLimitMiB = 10;
-    input.video.fps = 45;
+    input.video.fps = 31;
     input.video.bitrateMbps = 500;
     input.notifications.durationMs = 100;
     input.notifications.soundVolume = 150;
@@ -305,7 +321,7 @@ TEST_F(SettingsManagerTest, RepairsOutOfRangeValuesOnLoad)
 {
     QJsonObject root = settingsToJson(defaultSettings());
     QJsonObject video = root.value(QStringLiteral("video")).toObject();
-    video.insert(QStringLiteral("fps"), 45);
+    video.insert(QStringLiteral("fps"), 31);
     root.insert(QStringLiteral("video"), video);
 
     {

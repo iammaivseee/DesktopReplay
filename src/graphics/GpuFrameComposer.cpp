@@ -68,7 +68,20 @@ std::shared_ptr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& f
     if (!output->texture && FAILED(hr = init(*output, size, true))) return fail(hr);
     const bool scale = size != sourceSize;
     if (scale && !m_input.texture && FAILED(hr = init(m_input, sourceSize, false))) return fail(hr);
-    frame.deviceContext->CopyResource(scale ? m_input.texture.Get() : output->texture.Get(), frame.texture.Get());
+    // Each slot can have a different old pointer. Never reuse pixels from a
+    // previous desktop generation or from a surface still leased elsewhere.
+    if (!scale && output->generation == m_generation && !frame.hasNewImage) {
+        const auto r = output->cursorRect.intersected(QRect(QPoint(), sourceSize));
+        if (!r.isEmpty()) {
+            D3D11_BOX box{UINT(r.x()), UINT(r.y()), 0, UINT(r.x()+r.width()), UINT(r.y()+r.height()), 1};
+            frame.deviceContext->CopySubresourceRegion(output->texture.Get(), 0, box.left, box.top, 0,
+                                                       frame.texture.Get(), 0, &box);
+            ++m_regionCopies;
+        }
+    } else {
+        frame.deviceContext->CopyResource(scale ? m_input.texture.Get() : output->texture.Get(), frame.texture.Get());
+    }
+    output->generation = 0;
     std::shared_ptr<ID3D11Texture2D> lease(output, output->texture.Get());
     const bool drawCursor = cursor && frame.cursorVisible && !frame.cursorImage.isNull();
     if (!scale && !drawCursor) return lease;
@@ -94,6 +107,11 @@ std::shared_ptr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& f
     }
     hr = m_d2d->EndDraw(); m_d2d->SetTarget(nullptr);
     if (FAILED(hr)) return fail(hr);
+    if (!scale && drawCursor) {
+        output->cursorRect = QRect(QPoint(frame.cursorPosition.x, frame.cursorPosition.y)
+                                   - frame.cursorHotspot, frame.cursorImage.size());
+        output->generation = m_generation;
+    }
     return lease;
 }
 }

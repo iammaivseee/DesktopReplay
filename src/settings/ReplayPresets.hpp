@@ -4,7 +4,9 @@
 #include "settings/AppSettings.hpp"
 
 namespace dr {
-// Strict UI input: seconds separated by commas; sorted and deduplicated.
-bool parseReplayPresets(const QString& text, QList<int>* values, QString* error);
+inline constexpr int kMaxReplayPresets = 10;
+enum class PresetResult { Ok, OutOfRange, Duplicate, Full, Missing, LastRequired };
+// Zero identifies the empty side of an insertion or deletion.
+PresetResult changeReplayPreset(SelectiveSaveSettings& settings, int oldSeconds, int newSeconds);
 int initialReplayDuration(const SelectiveSaveSettings& settings, double availableSeconds);
 }

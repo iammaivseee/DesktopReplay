@@ -1,6 +1,8 @@
 #pragma once
 
 #include "encode/AudioEncoder.hpp"
+#include "settings/PerformanceProfile.hpp"
+#include "replay/GpuLoad.hpp"
 #include "encode/VideoEncoder.hpp"
 #include "replay/ReplayBuffer.hpp"
 
@@ -34,6 +36,7 @@ struct ReplayEngineConfig {
     int gopSeconds = 2;
     QString preferredEncoder;
     unsigned captureVendorId = 0;
+    PerformanceProfile profile = PerformanceProfile::Balanced;
     QString codec = QStringLiteral("h264");
 
     // On hybrid laptops, prefer the integrated display adapter in Auto mode.
@@ -76,7 +79,7 @@ public:
     ReplayEngine(const ReplayEngine&) = delete;
     ReplayEngine& operator=(const ReplayEngine&) = delete;
 
-    bool start(const ReplayEngineConfig& config, QString* error);
+    bool start(const ReplayEngineConfig& config, QString* error, ID3D11Device* captureDevice = nullptr);
     void stop();
 
     // Called from the capture thread. Only the newest frame is kept, so slow
@@ -85,7 +88,11 @@ public:
     bool gpuCandidate() const;
     int captureFps() const { return backlogged() ? std::max(1, m_config.fps / 2) : m_config.fps; }
     void reportCapturePressure(bool busy);
-    bool backlogged() const { return m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed); }
+    void failCapture(const QString& reason);
+    uint64_t encoderRestarts() const { return m_encoderRestarts.load(std::memory_order_relaxed); }
+    double externalGpuLoad() const { return m_gpuLoad.percent(); }
+    void monitorAdapter(LUID adapter);
+    bool backlogged() const { return m_gpuLoad.limited() || m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed); }
     bool acceptsNv12() const;
     void submitNv12(QByteArray pixels);
     bool submitGpuFrame(ID3D11Device* device, std::shared_ptr<ID3D11Texture2D> texture, QString* error);
@@ -130,6 +137,7 @@ private:
 
     ReplayEngineConfig m_config;
     QElapsedTimer m_clock;
+    GpuLoad m_gpuLoad;
 
     std::unique_ptr<ReplayBuffer> m_buffer;
     std::unique_ptr<VideoEncoder> m_encoder;
@@ -165,6 +173,7 @@ private:
     std::thread m_thread;
     std::atomic<bool> m_running{false};
     std::atomic<uint64_t> m_freshFrames{0};
+    std::atomic<uint64_t> m_encoderRestarts{0};
     int m_busyStreak = 0; // Capture thread only.
     std::atomic<int64_t> m_throttleUntil{0};
     std::atomic<bool> m_idle{false};

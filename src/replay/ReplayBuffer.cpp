@@ -24,11 +24,11 @@ ReplayPacket::~ReplayPacket()
     }
 }
 
-void extendStillFrame(std::vector<ReplayPacketPtr>& snapshot, int64_t endPts, int fps)
+void extendStillFrame(std::vector<ReplayPacketPtr>& snapshot, int64_t endPts, int fps, int maxTicks)
 {
     if (snapshot.empty() || fps <= 0) return;
     const auto& original = snapshot.back();
-    const auto duration = std::min<int64_t>(endPts - original->packet->pts, fps / 2);
+    const auto duration = std::min<int64_t>(endPts - original->packet->pts, maxTicks > 0 ? maxTicks : fps / 2);
     if (duration <= std::max<int64_t>(1, original->packet->duration)) return;
     auto last = std::make_shared<ReplayPacket>();
     last->packet = av_packet_clone(original->packet);

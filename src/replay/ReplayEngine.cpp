@@ -11,6 +11,7 @@ extern "C" {
 #include <libavcodec/packet.h>
 }
 
+#include <d3d11_4.h>
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -25,7 +26,7 @@ ReplayEngine::~ReplayEngine()
     stop();
 }
 
-bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
+bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D11Device* captureDevice)
 {
     if (error != nullptr) {
         error->clear();
@@ -56,6 +57,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
     m_busyStreak = 0;
     setMicrophoneVolume(config.microphoneVolume);
     m_freshFrames.store(0, std::memory_order_relaxed);
+    m_encoderRestarts.store(0, std::memory_order_relaxed);
     m_micLevel.store(0.0f, std::memory_order_relaxed);
     m_microphoneDeviceName.clear();
     m_audioDeviceName.clear();
@@ -69,7 +71,36 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error)
     m_gpuActive = false;
     m_latestGpu.reset(); m_gpuDevice.Reset();
     m_latestNv12.clear(); m_latestFrame = {};
-    m_encoder = makeVideoEncoder(nullptr, error);
+    // The DXGI device already exists when CaptureManager prepares the consumer.
+    // Avoid opening a host encoder just to discard it on the first frame.
+    m_encoderName.clear();
+    const auto preferred = config.encoderForCapture();
+    const bool local = (config.captureVendorId == 0x10de && preferred.endsWith("_nvenc"))
+        || (config.captureVendorId == 0x8086 && preferred.endsWith("_qsv"))
+        || (config.captureVendorId == 0x1002 && preferred.endsWith("_amf"));
+    if (captureDevice && local) {
+        Microsoft::WRL::ComPtr<ID3D11Multithread> mt;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+        captureDevice->GetImmediateContext(&context);
+        if (context && SUCCEEDED(context.As(&mt))) {
+            mt->SetMultithreadProtected(TRUE);
+            m_encoderName = preferred;
+            m_encoderName.replace(0, 4, config.codec);
+            QString reason;
+            m_encoder = makeVideoEncoder(captureDevice, &reason);
+            if (m_encoder) {
+                m_gpuDevice = captureDevice;
+                m_gpuActive = m_gpuAttempted = true;
+            } else {
+                DR_LOG_WARN("Direct encoder unavailable at startup: {}", reason.toStdString());
+            }
+        }
+    }
+    if (!m_encoder) {
+        m_encoder = makeVideoEncoder(nullptr, error);
+        // Do not retry the same rejected device on frame one.
+        m_gpuAttempted = m_encoder && !m_encoderName.isEmpty() && m_encoder->encoderName() == m_encoderName;
+    }
     if (!m_encoder) {
         m_buffer.reset();
         return false;
@@ -187,6 +218,7 @@ void ReplayEngine::stop()
     m_cv.notify_all();
     // Video packet callbacks also trim the audio rings. Join before freeing them.
     if (m_thread.joinable()) m_thread.join();
+    m_gpuLoad.stop();
     if (m_audioThread.joinable()) m_audioThread.join();
     if (m_microphoneCapture) {
         m_microphoneCapture->stop();
@@ -245,6 +277,7 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
         c.preferredEncoder.replace(0, 4, m_config.codec);
     }
     c.d3dDevice = device;
+    c.economy = m_config.profile == PerformanceProfile::Economy;
     c.onPacket = [this](const AVPacket& packet) {
         if (!m_buffer) return;
         m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
@@ -265,6 +298,23 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
     return encoder;
 }
 
+void ReplayEngine::monitorAdapter(LUID adapter)
+{
+    if (m_config.profile == PerformanceProfile::Adaptive) m_gpuLoad.start(adapter);
+}
+
+void ReplayEngine::failCapture(const QString& reason)
+{
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_stopRequested) return;
+        m_lastError = reason;
+        m_stopRequested = true;
+    }
+    DR_LOG_ERROR("Replay capture stopped: {}", reason.toStdString());
+    m_cv.notify_all();
+}
+
 void ReplayEngine::reportCapturePressure(bool busy)
 {
     if (!busy) { m_busyStreak = 0; return; }
@@ -277,7 +327,7 @@ void ReplayEngine::reportCapturePressure(bool busy)
 bool ReplayEngine::gpuCandidate() const
 {
     std::lock_guard lock(m_mutex);
-    return m_running.load(std::memory_order_relaxed) && (m_gpuActive || (!m_gpuAttempted && (m_encoderName.endsWith("_nvenc") || m_encoderName.endsWith("_qsv"))));
+    return m_running.load(std::memory_order_relaxed) && (m_gpuActive || (!m_gpuAttempted && (m_encoderName.endsWith("_nvenc") || m_encoderName.endsWith("_qsv") || m_encoderName.endsWith("_amf"))));
 }
 
 bool ReplayEngine::acceptsNv12() const
@@ -417,6 +467,7 @@ void ReplayEngine::workerLoop()
     int64_t lastFresh = 0;
     int slowFrames = 0;
     const int fps = m_config.fps;
+    const int idleFps = m_config.profile == PerformanceProfile::Economy ? 5 : 10;
     QString error;
     while (true) {
         bool switchToCpu = false;
@@ -436,7 +487,11 @@ void ReplayEngine::workerLoop()
                 idle = frameIndex - lastFresh > fps / 4;
                 const int stride = backlogged() && fps >= 30 ? 2 : 1;
                 const int64_t earliest = frameIndex + stride - 1;
-                const int64_t target = idle ? frameIndex + std::max(1, fps / 10) - 1 : earliest;
+                const bool still = frameIndex - lastFresh > 3LL * fps;
+                // At 45 fps alternate 22 and 23 ticks for two still images per second.
+                const int idleStep = still ? (fps + (fps % 2 && (frameIndex - 1) % fps < fps / 2)) / 2
+                                           : (fps + idleFps / 2) / idleFps;
+                const int64_t target = idle ? frameIndex + std::max(1, idleStep) - 1 : earliest;
                 const auto origin = m_videoOriginNs.load(std::memory_order_relaxed);
                 const auto half = 500000000LL / fps;
                 const auto remaining = origin + target * 1000000000LL / fps + half - m_clock.nsecsElapsed();
@@ -464,6 +519,7 @@ void ReplayEngine::workerLoop()
             m_encoder->finish(&ignored);
             auto replacement = makeVideoEncoder(nullptr, &error);
             if (!replacement) { DR_LOG_ERROR("CPU fallback failed: {}", error.toStdString()); break; }
+            m_encoderRestarts.fetch_add(1, std::memory_order_relaxed);
             m_buffer->clear();
             {
                 std::lock_guard lock(m_mutex);
@@ -577,7 +633,7 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
     const auto origin = m_videoOriginNs.load(std::memory_order_relaxed);
     if (origin >= 0 && m_idle.load(std::memory_order_relaxed)) {
         const auto nowPts = (m_clock.nsecsElapsed() - origin) * m_config.fps / 1000000000LL;
-        extendStillFrame(snapshot, nowPts, m_config.fps);
+        extendStillFrame(snapshot, nowPts, m_config.fps, 2 * m_config.fps);
     }
 
     if (streamInfo != nullptr) {

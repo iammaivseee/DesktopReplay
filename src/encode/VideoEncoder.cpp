@@ -217,19 +217,22 @@ bool VideoEncoder::openEncoder(VideoEncoder& self, const VideoEncoderConfig& con
         if (name.endsWith("_nvenc")) {
             av_opt_set_int(context->priv_data, "forced-idr", 1, 0);
             // P1 overshoots CBR on rapid motion, shortening the replay under memory pressure.
-            av_opt_set(context->priv_data, "preset", "p3", 0);
+            av_opt_set(context->priv_data, "preset", config.economy ? "p2" : "p3", 0);
             av_opt_set(context->priv_data, "tune", "hq", 0);
             if (config.d3dDevice) {
                 av_opt_set_int(context->priv_data, "surfaces", 4, 0);
                 av_opt_set_int(context->priv_data, "delay", 2, 0);
             }
+        } else if (name.endsWith("_amf")) {
+            if (config.d3dDevice) av_opt_set_int(context->priv_data, "async_depth", 2, 0);
+            if (config.economy) av_opt_set(context->priv_data, "quality", "speed", 0);
         } else if (qsv) {
             av_opt_set(context->priv_data, "preset", "veryfast", 0);
             av_opt_set_int(context->priv_data, "forced_idr", 1, 0);
             av_opt_set_int(context->priv_data, "async_depth", 2, 0);
         } else if (name == QStringLiteral("libx264")) {
             if (config.onPacket) av_opt_set(context->priv_data, "tune", "zerolatency", 0);
-            av_opt_set(context->priv_data, "preset", "veryfast", 0);
+            av_opt_set(context->priv_data, "preset", config.economy ? "ultrafast" : "veryfast", 0);
         }
 
         // Select the backend's actual rate-control mode, rather than relying

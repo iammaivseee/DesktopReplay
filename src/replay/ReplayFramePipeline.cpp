@@ -53,6 +53,13 @@ bool ReplayFramePipeline::uploadNv12(ReplayEngine& engine, const QByteArray& pix
 
 void ReplayFramePipeline::beforeAcquire(ReplayEngine& engine)
 {
+    if (m_scrgb.output() && m_lastFormat != DXGI_FORMAT_R16G16B16A16_FLOAT
+        && Clock::now() - m_lastFloat >= std::chrono::seconds(2)) m_scrgb = {};
+    if (!m_formatError.isEmpty() && Clock::now() - m_rejectedSince >= std::chrono::seconds(2)) {
+        engine.failCapture(m_formatError);
+        m_formatError.clear();
+        return;
+    }
     if (!m_nv12Reader.pending() || !engine.isRunning()) return;
     QString error;
     auto pixels = m_nv12Reader.takeReady(&error);
@@ -82,9 +89,51 @@ void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame
         return;
     }
 
+    // Keep the entire downstream path in BGRA8 even when DXGI changes the
+    // format without a display-mode notification. Do not disturb queued NV12.
+    D3D11_TEXTURE2D_DESC desc{};
+    frame.texture->GetDesc(&desc);
+    const bool changed = desc.Format != m_lastFormat || !m_formatError.isEmpty()
+        || m_captureDevice.Get() != frame.device.Get();
+    HRESULT hr = E_INVALIDARG;
+    if (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        m_lastFloat = Clock::now();
+        if (changed || frame.hasNewImage || !m_scrgb.output())
+            hr = m_scrgb.convert(frame.device.Get(), frame.deviceContext.Get(), frame.texture.Get(), desc);
+        else hr = S_OK;
+    } else if (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+               desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) {
+        hr = S_OK;
+    }
+    if (FAILED(hr)) {
+        ++m_rejectedFrames;
+        if (m_formatError.isEmpty()) {
+            m_rejectedSince = Clock::now();
+            m_formatError = QStringLiteral("Cannot convert DXGI format %1 to SDR (0x%2)")
+                .arg(int(desc.Format)).arg(unsigned(hr), 8, 16, QLatin1Char('0'));
+            DR_LOG_WARN("{}. Holding last valid frame", m_formatError.toStdString());
+        }
+        return;
+    }
+    m_formatError.clear();
+    m_lastFormat = desc.Format;
+    if (!changed && desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT)
+        return submitSdr(engine, frame, captureCursor);
+    CaptureFrame normalized = frame;
+    normalized.hasNewImage |= changed;
+    if (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        normalized.texture = m_scrgb.output();
+        ++m_fp16Frames;
+    }
+    submitSdr(engine, normalized, captureCursor);
+}
+
+void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& frame, bool captureCursor)
+{
     // Pointer-only DXGI events can move a visible hardware cursor. When
     // hidden or excluded, avoid converting the same desktop again.
     const bool visible = captureCursor && frame.cursorVisible && !frame.cursorImage.isNull();
+    if (frame.hasNewImage) m_gpuComposer.invalidateBackground();
     const bool cursorChanged = visible || m_hadCursor;
     m_hadCursor = visible;
     if (!frame.hasNewImage && !cursorChanged) return;
@@ -99,11 +148,13 @@ void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame
         DXGI_ADAPTER_DESC desc{};
         const bool known = SUCCEEDED(frame.device.As(&dxgi))
             && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
+        if (known) engine.monitorAdapter(desc.AdapterLuid);
         const auto encoder = engine.encoderName();
         const bool nvenc = encoder.endsWith("_nvenc");
         m_directGpu = !m_uploadDevice && known && engine.gpuCandidate()
             && ((desc.VendorId == 0x10de && nvenc)
-                || (desc.VendorId == 0x8086 && encoder.endsWith("_qsv")));
+                || (desc.VendorId == 0x8086 && encoder.endsWith("_qsv"))
+                || (desc.VendorId == 0x1002 && encoder.endsWith("_amf")));
         m_tryNv12 = m_uploadDevice || engine.acceptsNv12();
         if (m_directGpu) {
             Microsoft::WRL::ComPtr<ID3D11Multithread> mt;

@@ -37,8 +37,13 @@
 namespace dr {
 
 Application::Application(QObject* parent)
+    : Application(SettingsManager(SettingsManager::defaultFilePath()), parent)
+{
+}
+
+Application::Application(SettingsManager settings, QObject* parent)
     : QObject(parent)
-    , m_settings(SettingsManager::defaultFilePath())
+    , m_settings(std::move(settings))
 {
     connect(&m_capture, &CaptureManager::stateChanged, this, &Application::captureStateChanged);
     connect(&m_capture, &CaptureManager::statsChanged, this, &Application::captureStatsChanged);
@@ -267,8 +272,8 @@ void Application::startReplayEngine(const QString& monitorId)
 {
 #ifdef DR_HAS_ENCODING
     m_recordingError.clear();
-    if (!m_capture.start(monitorId, &m_recordingError, [this](const MonitorInfo& monitor, QString* error) {
-            return prepareEncoder(monitor, error);
+    if (!m_capture.start(monitorId, &m_recordingError, [this](const MonitorInfo& monitor, ID3D11Device* device, QString* error) {
+            return prepareEncoder(monitor, device, error);
         })) {
         DR_LOG_WARN("Replay buffer not started: {}", m_recordingError.toStdString());
     }
@@ -279,12 +284,13 @@ void Application::startReplayEngine(const QString& monitorId)
 }
 
 #ifdef DR_HAS_ENCODING
-bool Application::prepareEncoder(const MonitorInfo& monitor, QString* error)
+bool Application::prepareEncoder(const MonitorInfo& monitor, ID3D11Device* device, QString* error)
 {
     const AppSettings& settings = m_settings.settings();
     m_capture.setFrameRateLimit(settings.video.fps);
     ReplayEngineConfig config;
     config.captureVendorId = monitor.adapterVendorId;
+    config.profile = performanceProfile(settings.video.preset);
     config.codec = toString(settings.video.codec);
     config.size = settings.video.nativeResolution
         ? monitor.resolution : QSize(settings.video.width, settings.video.height);
@@ -330,7 +336,7 @@ bool Application::prepareEncoder(const MonitorInfo& monitor, QString* error)
     }
 
     ReplayEngine* engine = new ReplayEngine();
-    if (!engine->start(config, error)) {
+    if (!engine->start(config, error, device)) {
         delete engine;
         return false;
     }
@@ -733,14 +739,20 @@ int Application::initialReplayDuration() const
     return dr::initialReplayDuration(m_settings.settings().selectiveSave, selectiveSaveSeconds());
 }
 
-QString Application::applyReplayPresets(const QString& text)
+int Application::replayPresetLimit() const { return kMaxReplayPresets; }
+
+QString Application::changeReplayPreset(int oldSeconds, int newSeconds)
 {
-    QList<int> presets;
-    QString error;
-    if (!parseReplayPresets(text, &presets, &error)) return error;
     const AppSettings previous = m_settings.settings();
     AppSettings updated = previous;
-    updated.selectiveSave.presetsSeconds = presets;
+    switch (dr::changeReplayPreset(updated.selectiveSave, oldSeconds, newSeconds)) {
+    case PresetResult::Ok: break;
+    case PresetResult::Duplicate: return tr("This duration is already in the list.");
+    case PresetResult::Full: return tr("You can keep up to 10 durations.");
+    case PresetResult::Missing: return tr("This duration has already been removed.");
+    case PresetResult::LastRequired: return tr("Keep one duration when both other choices are disabled.");
+    case PresetResult::OutOfRange: return tr("Enter a duration between 1 second and 30 minutes.");
+    }
     m_settings.setSettings(updated);
     if (!m_settings.save()) {
         m_settings.setSettings(previous);
@@ -923,8 +935,9 @@ bool Application::restartRecording()
     return true;
 }
 
-bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex, int codecIndex)
+bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex, int codecIndex, int profileIndex)
 {
+    if (profileIndex < 0 || profileIndex > 2 || (fps != 30 && fps != 45 && fps != 60)) return false;
     if (codecIndex < 0 || codecIndex > 2 || (codecIndex != 0 && encoderIndex == 4)) return false;
     const QStringList monitorIds = videoMonitorIds();
     const int selectedMonitorIndex = monitorIds.indexOf(monitorId);
@@ -942,7 +955,8 @@ bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex,
     else if (resolutionIndex == 3) { updated.video.width = 2560; updated.video.height = 1440; }
     else { updated.video.width = 1920; updated.video.height = 1080; }
     updated.video.rateControl = static_cast<RateControl>(std::clamp(rateControlIndex, 0, 2));
-    updated.video.fps = fps == 30 ? 30 : 60;
+    updated.video.fps = fps;
+    updated.video.preset = profileName(static_cast<PerformanceProfile>(profileIndex));
     updated.video.bitrateMbps = std::clamp(bitrateMbps, 1, 200);
     updated.video.encoder = static_cast<EncoderBackend>(std::clamp(encoderIndex, 0, 4));
     if (updated.video.monitorId == previous.video.monitorId
@@ -950,6 +964,7 @@ bool Application::applyVideoSettings(int fps, int bitrateMbps, int encoderIndex,
         && updated.video.width == previous.video.width && updated.video.height == previous.video.height
         && updated.video.rateControl == previous.video.rateControl
         && updated.video.fps == previous.video.fps
+        && updated.video.preset == previous.video.preset
         && updated.video.bitrateMbps == previous.video.bitrateMbps
         && updated.video.codec == previous.video.codec
         && updated.video.encoder == previous.video.encoder) {

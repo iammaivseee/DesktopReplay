@@ -94,6 +94,7 @@ private:
     Microsoft::WRL::ComPtr<IDXGIOutputDuplication> m_duplication;
     QSize m_size;
     bool m_frameAcquired = false;
+    bool m_firstFrame = true;
 
     // Pointer state arrives only on frames where it changed; cache the last
     // known state so ordinary desktop frames do not reset the cursor to (0,0).

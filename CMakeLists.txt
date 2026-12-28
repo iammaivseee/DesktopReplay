@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.6.0
+    VERSION 0.7.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -81,7 +81,27 @@ endif()
 # Capture library: monitor enumeration, D3D11 device management and DXGI
 # Desktop Duplication. Windows-only by construction.
 # ---------------------------------------------------------------------------
+# Compile once with the Windows SDK. No runtime shader compiler or shader
+# files are required on the machine that runs DesktopReplay.
+find_program(DR_FXC NAMES fxc.exe HINTS
+    "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64"
+    "$ENV{WindowsSdkVerBinPath}/x64" REQUIRED)
+function(dr_compile_scrgb name entry stage)
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.h"
+        COMMAND "${DR_FXC}" /nologo /O3 /T "${stage}_4_0" /E "${entry}"
+                /Vn "${name}" /Fh "${CMAKE_CURRENT_BINARY_DIR}/${name}.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/ScRgbToSdr.hlsl"
+        DEPENDS src/graphics/ScRgbToSdr.hlsl
+        VERBATIM)
+endfunction()
+dr_compile_scrgb(ScRgbVertex fullscreen vs)
+dr_compile_scrgb(ScRgbPixel convert ps)
+
 add_library(dr_capture STATIC
+    "${CMAKE_CURRENT_BINARY_DIR}/ScRgbVertex.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/ScRgbPixel.h"
+    src/graphics/ScRgbConverter.cpp
     src/capture/MonitorId.cpp
     src/capture/MonitorManager.cpp
     src/capture/DxgiCapture.cpp
@@ -93,7 +113,7 @@ add_library(dr_capture STATIC
     src/graphics/Nv12Reader.cpp
 )
 
-target_include_directories(dr_capture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(dr_capture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(dr_capture PUBLIC
     dr_core
     Qt6::Core
@@ -156,6 +176,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
         src/encode/VideoEncoder.cpp
         src/replay/ReplayBuffer.cpp
         src/replay/ReplayEngine.cpp
+        src/replay/GpuLoad.cpp
         src/replay/ReplayFramePipeline.cpp
         src/replay/ReplayExporter.cpp
         src/replay/ReplayNaming.cpp
@@ -181,7 +202,7 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
     )
 
     if(WIN32)
-        target_link_libraries(dr_encode PUBLIC ole32 uuid propsys d3d11)
+        target_link_libraries(dr_encode PUBLIC ole32 uuid propsys d3d11 pdh)
     endif()
 
     if(MSVC)
@@ -343,4 +364,24 @@ if(DESKTOPREPLAY_BUILD_TESTS)
 
     include(GoogleTest)
     gtest_discover_tests(dr_tests DISCOVERY_TIMEOUT 60)
+
+    # Exercise the actual QML controls without starting capture, registering
+    # shortcuts, checking GitHub or touching the user's settings.
+    add_executable(dr_video_ui_test tests/ui/VideoSettings.cpp
+        src/app/Application.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
+        src/presentation/ThemeManager.cpp)
+    target_link_libraries(dr_video_ui_test PRIVATE dr_capture Qt6::Widgets Qt6::Network
+        Qt6::Qml Qt6::Quick Qt6::QuickControls2 dwmapi)
+    if(TARGET dr_encode)
+        target_link_libraries(dr_video_ui_test PRIVATE dr_encode)
+        target_compile_definitions(dr_video_ui_test PRIVATE DR_HAS_ENCODING=1)
+    endif()
+    if(MSVC)
+        target_compile_options(dr_video_ui_test PRIVATE /utf-8)
+    endif()
+    qt_add_resources(dr_video_ui_test "video_ui" PREFIX "/" FILES ui/Main.qml logo.png)
+    add_test(NAME VideoSettings.SavesAndDiscardsProfiles COMMAND dr_video_ui_test)
+    set_tests_properties(VideoSettings.SavesAndDiscardsProfiles PROPERTIES
+        SKIP_RETURN_CODE 77 TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QPA_PLATFORM_PLUGIN_PATH=${_dr_qt_bin_dir}/../plugins/platforms")
 endif()

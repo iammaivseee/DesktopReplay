@@ -71,6 +71,7 @@ class Application : public QObject {
     Q_PROPERTY(int audioVolume READ audioVolume NOTIFY audioSettingsChanged)
     Q_PROPERTY(int audioBitrateKbps READ audioBitrateKbps NOTIFY audioSettingsChanged)
     Q_PROPERTY(int videoBitrateMbps READ videoBitrateMbps NOTIFY videoSettingsChanged)
+    Q_PROPERTY(int videoProfileIndex READ videoProfileIndex NOTIFY videoSettingsChanged)
     Q_PROPERTY(int videoFps READ videoFps NOTIFY videoSettingsChanged)
     Q_PROPERTY(int videoCodecIndex READ videoCodecIndex NOTIFY videoSettingsChanged)
     Q_PROPERTY(int videoEncoderIndex READ videoEncoderIndex NOTIFY videoSettingsChanged)
@@ -108,6 +109,7 @@ class Application : public QObject {
 
 public:
     explicit Application(QObject* parent = nullptr);
+    explicit Application(SettingsManager settings, QObject* parent = nullptr);
     ~Application() override;
 
     bool initialize();
@@ -166,6 +168,7 @@ public:
     int audioVolume() const;
     int audioBitrateKbps() const;
     int videoBitrateMbps() const { return m_settings.settings().video.bitrateMbps; }
+    int videoProfileIndex() const { return static_cast<int>(performanceProfile(m_settings.settings().video.preset)); }
     int videoFps() const { return m_settings.settings().video.fps; }
     int videoCodecIndex() const { return static_cast<int>(m_settings.settings().video.codec); }
     int videoEncoderIndex() const { return static_cast<int>(m_settings.settings().video.encoder); }
@@ -214,7 +217,9 @@ public:
     int lastReplayDuration() const { return m_settings.settings().selectiveSave.lastDurationSeconds; }
     Q_INVOKABLE int initialReplayDuration() const;
     bool rememberLastDuration() const { return m_settings.settings().selectiveSave.rememberLastDuration; }
-    Q_INVOKABLE QString applyReplayPresets(const QString& text);
+    Q_INVOKABLE QString changeReplayPreset(int oldSeconds, int newSeconds);
+    Q_PROPERTY(int replayPresetLimit READ replayPresetLimit CONSTANT)
+    int replayPresetLimit() const;
     Q_INVOKABLE void toggleReplayBuffer();
     Q_INVOKABLE void openReplayFolder();
     Q_INVOKABLE void playNotificationSound(bool success);
@@ -225,7 +230,7 @@ public:
     Q_INVOKABLE bool applyAudioSettings(int deviceIndex, bool enabled, int volume, int bitrateKbps,
                                         int inputIndex, bool microphoneEnabled, int microphoneVolume, bool mergeAudio, bool noiseSuppression, bool echoCancellation);
     Q_INVOKABLE bool applyReplayBufferSettings(int durationSeconds, int memoryLimitMiB);
-    Q_INVOKABLE bool applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex, int codecIndex);
+    Q_INVOKABLE bool applyVideoSettings(int fps, int bitrateMbps, int encoderIndex, const QString& monitorId, int resolutionIndex, int rateControlIndex, int codecIndex, int profileIndex);
 
 signals:
     void instantSaveSecondsChanged();
@@ -257,7 +262,7 @@ private:
     bool registerHotkeys(const HotkeySettings& hotkeys, bool allowFallback);
     void startReplayEngine(const QString& monitorId);
 #ifdef DR_HAS_ENCODING
-    bool prepareEncoder(const MonitorInfo& monitor, QString* error);
+    bool prepareEncoder(const MonitorInfo& monitor, ID3D11Device* device, QString* error);
 #endif
     bool restartRecording();
 

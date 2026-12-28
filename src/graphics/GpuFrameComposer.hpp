@@ -1,6 +1,7 @@
 #pragma once
 #include "capture/DxgiCapture.hpp"
 #include <d2d1_1.h>
+#include <QRect>
 #include <array>
 #include <memory>
 
@@ -8,10 +9,15 @@ namespace dr {
 // Called only on the capture thread. Returned textures own their contents.
 class GpuFrameComposer {
 public:
+    void invalidateBackground() { ++m_generation; }
+    uint64_t regionCopies() const { return m_regionCopies; }
     std::shared_ptr<ID3D11Texture2D> compose(const CaptureFrame& frame, const QSize& size,
                                                     bool cursor, bool* busy, QString* error);
 private:
+    uint64_t m_generation = 1, m_regionCopies = 0;
     struct Surface {
+        uint64_t generation = 0;
+        QRect cursorRect;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
     };

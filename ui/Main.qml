@@ -10,7 +10,7 @@ ApplicationWindow {
     property string pendingPage: ""
     function pageDirty() {
         if (currentPage === "Audio/System") return audioScroll.hasChanges
-        if (currentPage === "Video") return mainScroll.videoCodecDraft !== app.videoCodecIndex || mainScroll.videoFpsDraft !== app.videoFps || mainScroll.videoBitrateDraft !== app.videoBitrateMbps || mainScroll.videoEncoderDraft !== app.videoEncoderIndex || mainScroll.videoMonitorDraft !== app.videoMonitorIndex || mainScroll.videoResolutionDraft !== app.videoResolutionIndex || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
+        if (currentPage === "Video") return mainScroll.videoProfileDraft !== app.videoProfileIndex || mainScroll.videoCodecDraft !== app.videoCodecIndex || mainScroll.videoFpsDraft !== app.videoFps || mainScroll.videoBitrateDraft !== app.videoBitrateMbps || mainScroll.videoEncoderDraft !== app.videoEncoderIndex || mainScroll.videoMonitorDraft !== app.videoMonitorIndex || mainScroll.videoResolutionDraft !== app.videoResolutionIndex || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
         if (currentPage === "Replay/Buffer") return mainScroll.bufferDurationDraft !== app.replayConfiguredSeconds || mainScroll.bufferMemoryDraft !== app.replayMemoryLimitMiB
         if (currentPage === "Settings/Hotkeys") return instantHotkeyInput.text !== app.instantSaveHotkey || selectiveHotkeyInput.text !== app.selectiveSaveHotkey
         if (currentPage === "Settings/App") return notificationText.text !== app.notificationMessage
@@ -18,7 +18,7 @@ ApplicationWindow {
     }
     function applyCurrentPage() {
         if (currentPage === "Audio/System") return app.applyAudioSettings(audioScroll.draftDevice, audioScroll.draftEnabled, audioScroll.draftVolume, audioScroll.draftBitrate, audioScroll.draftMicDevice, audioScroll.draftMicEnabled, audioScroll.draftMicVolume, audioScroll.draftMergeAudio, audioScroll.draftNoise, audioScroll.draftEcho)
-        if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft)
+        if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft, mainScroll.videoProfileDraft)
         if (currentPage === "Replay/Buffer") return app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft)
         if (currentPage === "Settings/Hotkeys") return app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text)
         if (currentPage === "Settings/App") return app.setNotificationSettings(notificationCorner.tokens[notificationCorner.currentIndex], notificationText.text, noticeDuration.checked, noticeFilename.checked, noticePath.checked, noticeReplace.checked)
@@ -26,7 +26,7 @@ ApplicationWindow {
     }
     function discardCurrentPage() {
         if (currentPage === "Audio/System") { audioScroll.draftDevice = app.audioOutputIndex; audioScroll.draftEnabled = app.systemAudioEnabled; audioScroll.draftVolume = app.audioVolume; audioScroll.draftBitrate = app.audioBitrateKbps; audioScroll.draftMicDevice = app.audioInputIndex; audioScroll.draftMicEnabled = app.microphoneEnabled; audioScroll.draftMicVolume = app.microphoneVolume; audioScroll.draftMergeAudio = app.mergeAudio; audioScroll.draftNoise = app.noiseSuppression; audioScroll.draftEcho = app.echoCancellation }
-        if (currentPage === "Video") { mainScroll.videoCodecDraft = app.videoCodecIndex; mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
+        if (currentPage === "Video") { mainScroll.videoProfileDraft = app.videoProfileIndex; mainScroll.videoCodecDraft = app.videoCodecIndex; mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
         if (currentPage === "Replay/Buffer") { mainScroll.bufferDurationDraft = app.replayConfiguredSeconds; mainScroll.bufferMemoryDraft = app.replayMemoryLimitMiB }
         if (currentPage === "Settings/Hotkeys") { instantHotkeyInput.text = app.instantSaveHotkey; selectiveHotkeyInput.text = app.selectiveSaveHotkey }
         if (currentPage === "Settings/App") notificationText.text = app.notificationMessage
@@ -557,55 +557,272 @@ ApplicationWindow {
 
 
     function durationLabel(seconds) {
-        return seconds >= 60 && seconds % 60 === 0
-            ? qsTr("%1 min").arg(seconds / 60) : qsTr("%1 s").arg(seconds)
+        const minutes = Math.floor(seconds / 60)
+        const rest = seconds % 60
+        if (!minutes) return qsTr("%1 s").arg(rest)
+        if (!rest) return qsTr("%1 min").arg(minutes)
+        return qsTr("%1 min %2 s").arg(minutes).arg(rest)
     }
 
     component PresetEditor: ColumnLayout {
         id: editor
         Layout.fillWidth: true
         spacing: 10
-        onVisibleChanged: {
-            if (visible) {
-                presetInput.text = app.replayPresets.join(", ")
-                presetResult.text = ""
+        property bool compact: false
+        property bool editing: false
+        property int original: 0
+        property string failure: ""
+        readonly property int count: app.replayPresets.length
+        readonly property int total: Number(minutes.text) * 60 + Number(seconds.text)
+        readonly property bool inRange: total >= 1 && total <= 1800
+                                          && (Number(minutes.text) === 0 || Number(seconds.text) < 60)
+        readonly property bool duplicate: total !== original && app.replayPresets.indexOf(total) >= 0
+        signal replaced(int oldValue, int newValue)
+
+        function begin(value) {
+            failure = ""
+            original = value
+            minutes.text = value ? String(Math.floor(value / 60)) : ""
+            seconds.text = value ? String(value % 60) : ""
+            editing = true
+            minutes.forceActiveFocus()
+            minutes.selectAll()
+        }
+        function cancel() {
+            failure = ""
+            editing = false
+            original = 0
+            minutes.text = ""
+            seconds.text = ""
+        }
+        function persist(oldValue, newValue) {
+            failure = app.changeReplayPreset(oldValue, newValue)
+            if (failure.length) return
+            cancel()
+            replaced(oldValue, newValue)
+            if (!oldValue) Qt.callLater(function() { cards.positionViewAtBeginning() })
+        }
+        function accept() {
+            if (editing && inRange && !duplicate) persist(original, total)
+        }
+        onVisibleChanged: if (!visible && editing) cancel()
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                color: window.t.textSecondary
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+                text: editor.count >= app.replayPresetLimit
+                      ? qsTr("Limit reached. Remove a duration to add another.")
+                      : qsTr("Choose a duration with its number key.")
+            }
+            Label {
+                text: editor.count + " / " + app.replayPresetLimit
+                color: window.t.textSecondary
+                font.weight: Font.DemiBold
+            }
+            ActionButton {
+                objectName: "addDuration"
+                text: qsTr("+ Add")
+                visible: !editor.editing
+                enabled: editor.count < app.replayPresetLimit
+                prominent: true
+                onClicked: editor.begin(0)
             }
         }
-        Label {
+
+        Rectangle {
+            visible: editor.editing
             Layout.fillWidth: true
-            text: qsTr("Up to 12 presets, in seconds, separated by commas. Range: 1–1800.")
-            color: window.t.textSecondary
-            wrapMode: Text.Wrap
-        }
-        ThemedTextField {
-            id: presetInput
-            Layout.fillWidth: true
-            text: app.replayPresets.join(", ")
-            selectByMouse: true
-            Accessible.name: qsTr("Replay presets in seconds")
-        }
-        Label {
-            id: presetResult
-            Layout.fillWidth: true
-            visible: text.length > 0
-            color: window.t.textSecondary
-            wrapMode: Text.Wrap
-        }
-        RowLayout {
-            ActionButton {
-                text: qsTr("Save presets")
-                prominent: true
-                onClicked: {
-                    const error = app.applyReplayPresets(presetInput.text)
-                    presetResult.text = error.length ? error : qsTr("Presets saved")
-                    if (!error.length) presetInput.text = app.replayPresets.join(", ")
+            implicitHeight: entry.implicitHeight + 24
+            color: window.t.controlBackground
+            border.color: window.t.accentColor
+            radius: 8
+            ColumnLayout {
+                id: entry
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                spacing: 8
+                Label {
+                    text: editor.original ? qsTr("Edit duration") : qsTr("New duration")
+                    font.weight: Font.DemiBold
+                    color: window.t.textPrimary
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    ThemedTextField {
+                        id: minutes
+                        objectName: "durationMinutes"
+                        Layout.preferredWidth: 62
+                        implicitHeight: 34
+                        horizontalAlignment: TextInput.AlignHCenter
+                        placeholderText: "00"
+                        placeholderTextColor: window.t.textSecondary
+                        maximumLength: 2
+                        validator: RegularExpressionValidator { regularExpression: /[0-9]{0,2}/ }
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        Accessible.name: qsTr("Minutes")
+                        onAccepted: editor.accept()
+                        Keys.onEscapePressed: editor.cancel()
+                    }
+                    Label { text: qsTr("min"); color: window.t.textSecondary }
+                    ThemedTextField {
+                        id: seconds
+                        objectName: "durationSeconds"
+                        Layout.preferredWidth: 68
+                        implicitHeight: 34
+                        horizontalAlignment: TextInput.AlignHCenter
+                        placeholderText: "00"
+                        placeholderTextColor: window.t.textSecondary
+                        maximumLength: 4
+                        validator: RegularExpressionValidator { regularExpression: /[0-9]{0,4}/ }
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        Accessible.name: qsTr("Seconds")
+                        onAccepted: editor.accept()
+                        Keys.onEscapePressed: editor.cancel()
+                    }
+                    Label { text: qsTr("sec"); color: window.t.textSecondary }
+                    Item { Layout.fillWidth: true }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: editor.duplicate || (editor.total > 0 && !editor.inRange)
+                           ? window.t.warningColor : window.t.textSecondary
+                    text: editor.duplicate ? qsTr("This duration is already in the list.")
+                        : Number(minutes.text) > 0 && Number(seconds.text) >= 60
+                        ? qsTr("Use 0–59 seconds with minutes.")
+                        : qsTr("From 1 second to 30 minutes")
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    ActionButton { text: qsTr("Cancel"); onClicked: editor.cancel() }
+                    ActionButton {
+                        objectName: "confirmDuration"
+                        text: editor.original ? qsTr("Save") : qsTr("Add")
+                        prominent: true
+                        enabled: editor.inRange && !editor.duplicate
+                        onClicked: editor.accept()
+                    }
                 }
             }
-            ActionButton {
-                text: qsTr("Reset fields")
-                onClicked: {
-                    presetInput.text = app.replayPresets.join(", ")
-                    presetResult.text = ""
+        }
+        Label {
+            visible: editor.failure.length > 0
+            Layout.fillWidth: true
+            color: window.t.errorColor
+            wrapMode: Text.Wrap
+            text: editor.failure
+        }
+        Label {
+            visible: !editor.count && !editor.editing
+            Layout.fillWidth: true
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: Text.AlignHCenter
+            padding: 18
+            color: window.t.textSecondary
+            text: qsTr("Add your first duration")
+        }
+        ListView {
+            id: cards
+            objectName: "durationCards"
+            visible: editor.count > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(0, Math.min(editor.count, editor.compact ? (editor.editing ? 3 : 6) : 6) * 52 - 6)
+            clip: true
+            spacing: 6
+            verticalLayoutDirection: ListView.BottomToTop
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+            ScrollBar.vertical: ScrollBar { policy: cards.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+            model: Array.from(app.replayPresets).reverse()
+            delegate: Rectangle {
+                id: card
+                required property int modelData
+                required property int index
+                readonly property int keyNumber: (editor.count - index) % 10
+                width: cards.width - (cards.interactive ? 14 : 0)
+                height: 46
+                radius: 8
+                color: window.t.controlBackground
+                border.color: editor.original === modelData ? window.t.accentColor : window.t.borderColor
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 6
+                    spacing: 12
+                    Rectangle {
+                        implicitWidth: 26
+                        implicitHeight: 26
+                        radius: 5
+                        color: window.t.surfaceBackground
+                        border.color: window.t.borderColor
+                        Label {
+                            anchors.centerIn: parent
+                            text: card.keyNumber
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            color: window.t.textSecondary
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: window.durationLabel(card.modelData)
+                        color: window.t.textPrimary
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    ActionButton {
+                        objectName: "editDuration_" + card.modelData
+                        enabled: !editor.editing
+                        text: qsTr("Edit")
+                        onClicked: editor.begin(card.modelData)
+                    }
+                    Button {
+                        id: remove
+                        objectName: "removeDuration_" + card.modelData
+                        padding: 6
+                        implicitWidth: 34
+                        implicitHeight: 34
+                        hoverEnabled: true
+                        enabled: !editor.editing
+                        Accessible.name: qsTr("Remove %1").arg(window.durationLabel(card.modelData))
+                        ToolTip.text: Accessible.name
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 450
+                        onClicked: editor.persist(card.modelData, 0)
+                        background: Rectangle {
+                            radius: 6
+                            color: remove.hovered ? window.t.controlHoverBackground : "transparent"
+                            border.color: remove.visualFocus ? window.t.focusOutline : "transparent"
+                        }
+                        contentItem: Item {
+                            id: trash
+                            readonly property color ink: !remove.enabled ? window.t.textDisabled :
+                                                         remove.hovered ? window.t.errorColor : window.t.textSecondary
+                            Item {
+                                width: 16
+                                height: 16
+                                anchors.centerIn: parent
+                                Rectangle { x: 5; y: 1; width: 6; height: 3; radius: 1; color: trash.ink }
+                                Rectangle { x: 1; y: 3; width: 14; height: 2; radius: 1; color: trash.ink }
+                                Rectangle {
+                                    x: 3; y: 4; width: 10; height: 11
+                                    radius: 2
+                                    color: "transparent"
+                                    border.color: trash.ink
+                                    border.width: 1
+                                }
+                                Rectangle { x: 6; y: 7; width: 1; height: 5; color: trash.ink }
+                                Rectangle { x: 9; y: 7; width: 1; height: 5; color: trash.ink }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -626,7 +843,8 @@ ApplicationWindow {
 
     Dialog {
         id: durationDialog
-        title: qsTr("Save a replay")
+        objectName: "durationDialog"
+        title: editPresets ? qsTr("Duration presets") : qsTr("Save a replay")
         modal: true
         parent: Overlay.overlay
         width: Math.min(480, window.width - 40)
@@ -638,7 +856,7 @@ ApplicationWindow {
         property bool editPresets: false
         readonly property real selectedSeconds: mode === "entire" ? app.selectiveSaveSeconds
                                                 : mode === "custom" ? Number(customSeconds.text) : presetSeconds
-        readonly property bool validSelection: selectedSeconds > 0
+        readonly property bool validSelection: selectedSeconds > 0 && !menuPresets.editing
                                                && (mode !== "custom" || customSeconds.acceptableInput)
         onOpened: {
             editPresets = false
@@ -646,7 +864,7 @@ ApplicationWindow {
             const selected = app.initialReplayDuration()
             presetSeconds = selected
             customSeconds.text = String(selected)
-            mode = app.replayPresets.indexOf(selected) < 0 ? "custom" : "preset"
+            mode = app.replayPresets.indexOf(selected) >= 0 ? "preset" : app.customDurationEnabled ? "custom" : "entire"
             selectionScroll.forceActiveFocus()
         }
         onClosed: app.cancelSelectiveSave()
@@ -665,7 +883,7 @@ ApplicationWindow {
             return false
         }
         Repeater {
-            model: Math.min(10, app.replayPresets.length)
+            model: Math.min(app.replayPresetLimit, app.replayPresets.length)
             Item {
                 required property int index
                 Shortcut {
@@ -710,19 +928,22 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                 }
                 Label {
-                    text: qsTr("Quick durations · press 1–9 (0 selects preset 10)")
+                    visible: app.replayPresets.length > 0 && !durationDialog.editPresets
+                    text: qsTr("Quick durations")
                     color: window.t.textPrimary
                     font.weight: Font.DemiBold
                 }
                 Flow {
                     Layout.fillWidth: true
+                    visible: app.replayPresets.length > 0 && !durationDialog.editPresets
                     Layout.preferredHeight: childrenRect.height
                     spacing: 8
                     Repeater {
                         model: app.replayPresets
                         ActionButton {
                             required property int modelData
-                            text: window.durationLabel(modelData)
+                            required property int index
+                            text: ((index + 1) % 10) + "  ·  " + window.durationLabel(modelData)
                             prominent: durationDialog.mode === "preset" && durationDialog.presetSeconds === modelData
                             onClicked: {
                                 durationDialog.mode = "preset"
@@ -733,7 +954,7 @@ ApplicationWindow {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: app.customDurationEnabled
+                    visible: app.customDurationEnabled && !durationDialog.editPresets
                     RadioButton {
                         text: qsTr("Custom")
                         checked: durationDialog.mode === "custom"
@@ -754,7 +975,7 @@ ApplicationWindow {
                     Label { text: qsTr("seconds"); color: window.t.textSecondary }
                 }
                 RadioButton {
-                    visible: app.entireBufferEnabled
+                    visible: app.entireBufferEnabled && !durationDialog.editPresets
                     text: qsTr("Entire available clip (%1 s)").arg(app.selectiveSaveSeconds.toFixed(1))
                     checked: durationDialog.mode === "entire"
                     onClicked: durationDialog.mode = "entire"
@@ -763,18 +984,32 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     color: window.t.textSecondary
                     wrapMode: Text.Wrap
+                    visible: !durationDialog.editPresets
                     text: !durationDialog.validSelection ? qsTr("Enter a whole number from 1 to 1800 seconds.")
                           : durationDialog.selectedSeconds > app.selectiveSaveSeconds
                           ? qsTr("The buffer is shorter. All %1 available seconds will be saved.").arg(app.selectiveSaveSeconds.toFixed(1))
                           : qsTr("The start may extend to the previous keyframe. Time spent in this menu is excluded.")
                 }
                 ActionButton {
-                    text: durationDialog.editPresets ? qsTr("Hide preset editor") : qsTr("Edit presets")
-                    onClicked: durationDialog.editPresets = !durationDialog.editPresets
+                    visible: !durationDialog.editPresets
+                    text: qsTr("Edit presets")
+                    onClicked: durationDialog.editPresets = true
                 }
-                PresetEditor { visible: durationDialog.editPresets }
+                PresetEditor {
+                    id: menuPresets
+                    objectName: "menuPresets"
+                    compact: true
+                    visible: durationDialog.editPresets
+                    onReplaced: function(previous, next) {
+                        if (next > 0) {
+                            durationDialog.mode = "preset"
+                            durationDialog.presetSeconds = next
+                        }
+                    }
+                }
                 CheckBox {
                     id: includeMicrophone
+                    visible: !durationDialog.editPresets
                     text: qsTr("Include microphone")
                     enabled: !app.selectionAudioMerged && app.selectionHasMicrophone
                     checked: true
@@ -787,7 +1022,7 @@ ApplicationWindow {
                 }
                 Label {
                     Layout.fillWidth: true
-                    visible: app.selectionAudioMerged
+                    visible: app.selectionAudioMerged && !durationDialog.editPresets
                     text: qsTr("To save without the microphone, turn off audio merging.")
                     color: "#e87937"
                     wrapMode: Text.Wrap
@@ -796,10 +1031,23 @@ ApplicationWindow {
         }
         footer: RowLayout {
             spacing: 8
-            Item { Layout.fillWidth: true }
-            ActionButton { text: qsTr("Cancel"); onClicked: durationDialog.reject() }
+            Item { Layout.fillWidth: true; implicitHeight: 44 }
+            ActionButton {
+                Layout.bottomMargin: 12
+                visible: durationDialog.editPresets
+                enabled: !menuPresets.editing
+                text: qsTr("Done")
+                prominent: true
+                onClicked: {
+                    durationDialog.editPresets = false
+                    selectionScroll.forceActiveFocus()
+                }
+            }
+            ActionButton { Layout.bottomMargin: 12; visible: !durationDialog.editPresets; text: qsTr("Cancel"); onClicked: durationDialog.reject() }
             ActionButton {
                 id: saveSelectionButton
+                Layout.bottomMargin: 12
+                visible: !durationDialog.editPresets
                 text: qsTr("Save clip")
                 prominent: true
                 enabled: durationDialog.validSelection
@@ -894,6 +1142,7 @@ ApplicationWindow {
                 id: mainScroll
                 property int bufferDurationDraft: app.replayConfiguredSeconds
                 property int bufferMemoryDraft: app.replayMemoryLimitMiB
+                property int videoProfileDraft: app.videoProfileIndex
                 property int videoFpsDraft: app.videoFps
                 property int videoBitrateDraft: app.videoBitrateMbps
                 property int videoCodecDraft: app.videoCodecIndex
@@ -904,6 +1153,7 @@ ApplicationWindow {
                 onVisibleChanged: if (visible) {
                     bufferDurationDraft = app.replayConfiguredSeconds
                     bufferMemoryDraft = app.replayMemoryLimitMiB
+                    videoProfileDraft = app.videoProfileIndex
                     videoFpsDraft = app.videoFps
                     videoBitrateDraft = app.videoBitrateMbps
                     videoCodecDraft = app.videoCodecIndex
@@ -983,7 +1233,7 @@ ApplicationWindow {
                     Panel {
                         visible: window.currentPage === "Replay/Export"
                         heading: qsTr("Duration presets")
-                        PresetEditor { }
+                        PresetEditor { objectName: "settingsPresets" }
                     }
                     Panel {
                         visible: window.currentPage === "Replay/Export"
@@ -1029,12 +1279,27 @@ ApplicationWindow {
                             }
                         }
                         SettingRow {
+                            title: qsTr("Performance profile")
+                            description: mainScroll.videoProfileDraft === 0
+                                ? qsTr("Faster encoding on supported hardware. Fine details may be softer.")
+                                : mainScroll.videoProfileDraft === 2
+                                    ? qsTr("Temporarily lowers recording FPS under sustained 3D load on the display GPU.")
+                                    : qsTr("Keeps the selected frame rate unless recording falls behind.")
+                            ThemedComboBox {
+                                objectName: "videoPerformanceProfile"
+                                model: [qsTr("Economy"), qsTr("Balanced"), qsTr("Adaptive")]
+                                currentIndex: mainScroll.videoProfileDraft
+                                onActivated: function(index) { mainScroll.videoProfileDraft = index }
+                            }
+                        }
+                        SettingRow {
                             title: qsTr("Frame rate")
                             description: qsTr("Changes restart capture and clear the current replay history.")
                             ThemedComboBox {
-                                model: [30, 60]
-                                currentIndex: mainScroll.videoFpsDraft === 30 ? 0 : 1
-                                onActivated: function(index) { mainScroll.videoFpsDraft = index === 0 ? 30 : 60 }
+                                objectName: "videoFrameRate"
+                                model: [30, 45, 60]
+                                currentIndex: model.indexOf(mainScroll.videoFpsDraft)
+                                onActivated: function(index) { mainScroll.videoFpsDraft = model[index] }
                             }
                         }
                         SettingRow {
@@ -1107,9 +1372,11 @@ ApplicationWindow {
                         RowLayout {
                             Layout.fillWidth: true
                             ActionButton {
+                                objectName: "applyVideoSettings"
                                 text: qsTr("Apply video settings")
                                 prominent: true
-                                enabled: mainScroll.videoCodecDraft !== app.videoCodecIndex
+                                enabled: mainScroll.videoProfileDraft !== app.videoProfileIndex
+                                         || mainScroll.videoCodecDraft !== app.videoCodecIndex
                                          || mainScroll.videoMonitorDraft !== app.videoMonitorIndex
                                          || mainScroll.videoResolutionDraft !== app.videoResolutionIndex
                                          || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
@@ -1122,7 +1389,7 @@ ApplicationWindow {
                                                               mainScroll.videoEncoderDraft,
                                                               app.videoMonitorIds[mainScroll.videoMonitorDraft],
                                                               mainScroll.videoResolutionDraft,
-                                                              mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft))
+                                                              mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft, mainScroll.videoProfileDraft))
                                         toast.show(qsTr("Video settings applied; replay history restarted"), true)
                                     else
                                         toast.show(mainScroll.videoCodecDraft === 0 ? qsTr("Could not apply video settings") : qsTr("Could not start this codec. Try another encoder or H.264."), false)
@@ -1739,9 +2006,10 @@ ApplicationWindow {
             durationDialog.open()
         }
         function onReplayPresetsChanged() {
-            if (durationDialog.mode === "preset"
-                    && app.replayPresets.indexOf(durationDialog.presetSeconds) < 0)
-                durationDialog.presetSeconds = app.replayPresets[0]
+            if (durationDialog.mode !== "preset"
+                    || app.replayPresets.indexOf(durationDialog.presetSeconds) >= 0) return
+            if (app.replayPresets.length) durationDialog.presetSeconds = app.replayPresets[0]
+            else durationDialog.mode = app.customDurationEnabled ? "custom" : "entire"
         }
         function onSelectiveSaveClosed() {
             if (durationDialog.opened)
