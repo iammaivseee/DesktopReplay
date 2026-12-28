@@ -34,7 +34,7 @@ ApplicationWindow {
     }
     function applyCurrentPage() {
         if (currentPage === "Games") return gameSources.apply()
-        if (currentPage === "Audio/System") return app.applyAudioSettings(audioScroll.draftDevice, audioScroll.draftEnabled, audioScroll.draftVolume, audioScroll.draftBitrate, audioScroll.draftMicDevice, audioScroll.draftMicEnabled, audioScroll.draftMicVolume, audioScroll.draftMergeAudio, audioScroll.draftNoise, audioScroll.draftEcho)
+        if (currentPage === "Audio/System") return app.applyAudioSettings(audioScroll.draftDevice, audioScroll.draftEnabled, audioScroll.draftVolume, audioScroll.draftBitrate, audioScroll.draftMicDevice, audioScroll.draftMicEnabled, app.microphoneVolume, audioScroll.draftMergeAudio, audioScroll.draftNoise, audioScroll.draftEcho)
         if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft, mainScroll.videoProfileDraft)
         if (currentPage === "Replay/Buffer") return app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft)
         if (currentPage === "Settings/Hotkeys") return app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text)
@@ -43,7 +43,7 @@ ApplicationWindow {
     }
     function discardCurrentPage() {
         if (currentPage === "Games") gameSources.restore()
-        if (currentPage === "Audio/System") { audioScroll.draftDevice = app.audioOutputIndex; audioScroll.draftEnabled = app.systemAudioEnabled; audioScroll.draftVolume = app.audioVolume; audioScroll.draftBitrate = app.audioBitrateKbps; audioScroll.draftMicDevice = app.audioInputIndex; audioScroll.draftMicEnabled = app.microphoneEnabled; audioScroll.draftMicVolume = app.microphoneVolume; audioScroll.draftMergeAudio = app.mergeAudio; audioScroll.draftNoise = app.noiseSuppression; audioScroll.draftEcho = app.echoCancellation }
+        if (currentPage === "Audio/System") { audioScroll.draftDevice = app.audioOutputIndex; audioScroll.draftEnabled = app.systemAudioEnabled; audioScroll.draftVolume = app.audioVolume; audioScroll.draftBitrate = app.audioBitrateKbps; audioScroll.draftMicDevice = app.audioInputIndex; audioScroll.draftMicEnabled = app.microphoneEnabled; audioScroll.draftMergeAudio = app.mergeAudio; audioScroll.draftNoise = app.noiseSuppression; audioScroll.draftEcho = app.echoCancellation }
         if (currentPage === "Video") { mainScroll.videoProfileDraft = app.videoProfileIndex; mainScroll.videoCodecDraft = app.videoCodecIndex; mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
         if (currentPage === "Replay/Buffer") { mainScroll.bufferDurationDraft = app.replayConfiguredSeconds; mainScroll.bufferMemoryDraft = app.replayMemoryLimitMiB }
         if (currentPage === "Settings/Hotkeys") { instantHotkeyInput.text = app.instantSaveHotkey; selectiveHotkeyInput.text = app.selectiveSaveHotkey }
@@ -2797,11 +2797,10 @@ ApplicationWindow {
                 property int draftBitrate: app.audioBitrateKbps
                 property bool draftMicEnabled: app.microphoneEnabled
                 property int draftMicDevice: app.audioInputIndex
-                property int draftMicVolume: app.microphoneVolume
                 property bool draftNoise: app.noiseSuppression
                 property bool draftEcho: app.echoCancellation
                 property bool draftMergeAudio: app.mergeAudio
-                readonly property bool hasChanges: restartNeeded || draftMicVolume !== app.microphoneVolume
+                readonly property bool hasChanges: restartNeeded
                 readonly property bool restartNeeded: draftNoise !== app.noiseSuppression || draftEcho !== app.echoCancellation || draftMergeAudio !== app.mergeAudio || draftMicEnabled !== app.microphoneEnabled
                                           || draftMicDevice !== app.audioInputIndex
                                           || draftEnabled !== app.systemAudioEnabled
@@ -2847,9 +2846,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         visible: audioScroll.hasChanges
-                        text: audioScroll.restartNeeded
-                              ? qsTr("Applying restarts the replay buffer and discards footage buffered so far")
-                              : qsTr("Changing microphone volume keeps your replay history.")
+                        text: qsTr("Applying restarts the replay buffer and discards footage buffered so far")
                         color: t.textSecondary
                         wrapMode: Text.Wrap
                     }
@@ -2965,18 +2962,27 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Volume")
-                            description: qsTr("Above 100% boosts your voice in recordings only.")
+                            description: qsTr("Applies immediately to new audio. 200% adds up to 6 dB without clearing replay history.")
                             RowLayout {
                                 spacing: 10
                                 ThemedSlider {
                                     Layout.preferredWidth: 180; Layout.minimumWidth: 180; Layout.maximumWidth: 180
+                                    id: recordingMicVolume
+                                    objectName: "recordingMicVolume"
                                     from: 0; to: app.maxMicrophoneVolume; stepSize: 5
                                     snapMode: Slider.SnapAlways
                                     Accessible.name: qsTr("Microphone volume")
-                                    value: audioScroll.draftMicVolume
-                                    onMoved: audioScroll.draftMicVolume = Math.round(value)
+                                    value: app.microphoneVolume
+                                    function applyGain(save) {
+                                        if (!app.setRecordingGain(Math.round(value), save)) {
+                                            value = app.microphoneVolume
+                                            toast.show(qsTr("Cannot save microphone volume"), false)
+                                        }
+                                    }
+                                    onMoved: applyGain(!pressed)
+                                    onPressedChanged: if (!pressed) applyGain(true)
                                 }
-                                Label { Layout.preferredWidth: 55; Layout.minimumWidth: 55; Layout.maximumWidth: 55; text: audioScroll.draftMicVolume + qsTr(" %"); color: t.textPrimary }
+                                Label { Layout.preferredWidth: 55; Layout.minimumWidth: 55; Layout.maximumWidth: 55; text: Math.round(recordingMicVolume.value) + qsTr(" %"); color: t.textPrimary }
                             }
                         }
                         SettingRow {

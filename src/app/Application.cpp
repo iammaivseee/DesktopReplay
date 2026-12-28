@@ -608,6 +608,31 @@ int Application::audioBitrateKbps() const
     return m_settings.settings().audio.bitrateKbps;
 }
 
+// A gain change never applies pending device/codec choices or resets the ring.
+// Drag events update only the atomic value read by the audio thread.
+bool Application::setRecordingGain(int percent, bool persist)
+{
+    percent = std::clamp(percent, 0, kMaxMicrophoneVolume);
+#ifdef DR_HAS_ENCODING
+    if (m_replay) m_replay->setMicrophoneVolume(percent);
+#endif
+    if (!persist || percent == microphoneVolume()) return true;
+    const auto previous = m_settings.settings();
+    auto updated = previous;
+    updated.audio.microphoneVolume = percent;
+    m_settings.setSettings(updated);
+    if (!m_settings.save()) {
+        m_settings.setSettings(previous);
+#ifdef DR_HAS_ENCODING
+        if (m_replay) m_replay->setMicrophoneVolume(previous.audio.microphoneVolume);
+#endif
+        emit audioSettingsChanged();
+        return false;
+    }
+    emit audioSettingsChanged();
+    return true;
+}
+
 bool Application::applyAudioSettings(int deviceIndex, bool enabled, int volume, int bitrateKbps,
                                      int inputIndex, bool microphoneEnabled, int microphoneVolume, bool mergeAudio, bool noiseSuppression, bool echoCancellation)
 {
