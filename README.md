@@ -39,6 +39,8 @@ ctest --test-dir out/build/release --output-on-failure
 
 ## Документация
 
+- [План версий 1.0.1–1.4.0 — плеер, обновления и видеомонтаж](docs/ROADMAP.md)
+
 - [Состояние версий, проверки и дальнейшие задачи](SPECIFICATION_ADDENDUM.md)
 - [Руководство пользователя](docs/USER_GUIDE.md)
 - [Техническое задание](SPECIFICATION.md)

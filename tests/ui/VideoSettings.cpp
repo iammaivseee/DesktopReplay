@@ -81,6 +81,21 @@ int main(int argc, char** argv)
         qt.processEvents();
         return view && view->grabWindow().save(QDir(previews).filePath(name + ".png"));
     };
+    auto* progressBar = window->findChild<QObject*>("downloadBar");
+    auto* fill = window->findChild<QQuickItem*>("downloadFill");
+    CHECK_UI(progressBar && fill);
+    progressBar->setProperty("indeterminate", false);
+    progressBar->setProperty("width", 300);
+    for (const auto& theme : {"light", "dark"}) {
+        app.themeManager()->setMode(theme);
+        for (double value : {0.0, 0.66, 1.0}) {
+            progressBar->setProperty("value", value);
+            qt.processEvents();
+            CHECK_UI(fill->parentItem()->width() > 0);
+            CHECK_UI(qAbs(fill->width() - fill->parentItem()->width() * value) < 0.1);
+            CHECK_UI(fill->property("color").value<QColor>() != app.themeManager()->colors()["elevatedSurface"].value<QColor>());
+        }
+    }
     CHECK_UI(!app.setRecordingDirectory("relative"));
     CHECK_UI(!app.setRecordingDirectory(path));
     CHECK_UI(!app.setReserveMiB(-1));
@@ -120,6 +135,7 @@ int main(int argc, char** argv)
                     pixels[j+3] = 255;
                 }
             }
+            if (i < 9) std::fill(pixels.begin(), pixels.end(), 0);
             CHECK_UI(encoder->encodeFrame(pixels.data(), 320 * 4, i, &error));
         }
         const auto info = encoder->streamInfo();
@@ -136,6 +152,7 @@ int main(int argc, char** argv)
         CHECK_UI(lib->renameClip("other.mp4", "Тест"));
         CHECK_UI(QFileInfo::exists(directory.filePath("Тест.mp4")));
         CHECK_UI(!lib->trim("Тест.mp4", 1000, 0));
+        CHECK_UI(QMetaObject::invokeMethod(gallery, "choose", Q_ARG(QVariant, lib->clips().last())));
         CHECK_UI(QMetaObject::invokeMethod(gallery, "choose", Q_ARG(QVariant, lib->clips().first())));
         auto* player = window->findChild<QObject*>("clipPlayer");
         auto waitUntil = [&](auto ready) {
@@ -148,6 +165,13 @@ int main(int argc, char** argv)
             return ready();
         };
         CHECK_UI(waitUntil([&]{ return player->property("duration").toInt() > 2700; }));
+        CHECK_UI(!player->property("playing").toBool());
+        CHECK_UI(waitUntil([&]{ return !gallery->property("loadingCover").toBool(); }));
+        const auto cover = gallery->property("cover").toString().section(',', 1).toLatin1();
+        const auto frame = QImage::fromData(QByteArray::fromBase64(cover));
+        CHECK_UI(!frame.isNull() && frame.pixelColor(frame.width()/2, frame.height()/2).blue() > 70);
+        CHECK_UI(!player->property("playing").toBool() && player->property("position").toInt() == 0);
+        CHECK_UI(preview("initial-frame"));
         CHECK_UI(QMetaObject::invokeMethod(player, "play"));
         CHECK_UI(waitUntil([&]{ return player->property("position").toInt() > 150; }));
         CHECK_UI(QMetaObject::invokeMethod(player, "pause"));

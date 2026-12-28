@@ -1,5 +1,10 @@
 #include "app/ReplayLibrary.hpp"
 #include <QDir>
+#include <QCoreApplication>
+#include <QTimer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include <QDateTime>
 #include <QLocale>
 #include <QRegularExpression>
@@ -13,8 +18,64 @@
 namespace dr {
 ReplayLibrary::~ReplayLibrary()
 {
+    cancelPoster();
     cancel();
     if (m_worker.joinable()) m_worker.join();
+}
+
+static QProcess* mediaTool(QObject* parent, const QString& exe = "ffmpeg.exe")
+{
+    auto* job = new QProcess(parent);
+    job->setProgram(QCoreApplication::applicationDirPath() + "/" + exe);
+#ifdef Q_OS_WIN
+    job->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags |= CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS;
+    });
+#endif
+    job->setStandardErrorFile(QProcess::nullDevice());
+    return job;
+}
+
+void ReplayLibrary::cancelPoster()
+{
+    if (!m_poster) return;
+    auto* old = std::exchange(m_poster, nullptr);
+    old->kill();
+    old->deleteLater();
+}
+
+void ReplayLibrary::poster(const QString& name)
+{
+    cancelPoster();
+    const auto path = resolve(name);
+    if (path.isEmpty()) { emit posterReady(name, {}); return; }
+    extractPoster(path, true);
+}
+
+void ReplayLibrary::extractPoster(const QString& path, bool skipBlack)
+{
+    auto* p = m_poster = mediaTool(this);
+    auto finish = [this, p, path, skipBlack] {
+        if (m_poster != p) return;
+        m_poster = nullptr;
+        p->deleteLater();
+        const auto data = p->readAllStandardOutput();
+        if (data.isEmpty() && skipBlack && p->exitStatus() == QProcess::NormalExit && !p->exitCode())
+            return extractPoster(path, false);
+        emit posterReady(QFileInfo(path).fileName(), data.isEmpty() ? QString()
+            : QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(data.toBase64()));
+    };
+    connect(p, &QProcess::finished, this, finish);
+    connect(p, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) finish();
+    });
+    QTimer::singleShot(10000, p, &QProcess::kill);
+    QString vf = "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2";
+    if (skipBlack) vf += ",blackframe=amount=0:threshold=28,metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less";
+    p->setArguments({"-nostdin","-v","error","-threads","2","-filter_threads","1","-protocol_whitelist","file",
+        "-t","1","-i",path,"-map","0:v:0","-an","-vf",vf,"-frames:v","1","-q:v","3","-threads","1",
+        "-c:v","mjpeg","-f","image2pipe","pipe:1"});
+    p->start();
 }
 
 void ReplayLibrary::setDirectory(const QString& path)

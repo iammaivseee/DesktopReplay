@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 1.0.0
+    VERSION 1.0.1
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -347,6 +347,13 @@ if(TARGET dr_encode)
     target_link_libraries(DesktopReplay PRIVATE dr_encode)
     target_compile_definitions(DesktopReplay PRIVATE DR_HAS_ENCODING=1)
     dr_deploy_ffmpeg_runtime(DesktopReplay)
+    # Keep the editor tools together with the matching SDK runtime.
+    file(GLOB DR_MEDIA_TOOLS "${DR_FFMPEG_ROOT}/bin/avfilter-*.dll" "${DR_FFMPEG_ROOT}/bin/avdevice-*.dll")
+    list(APPEND DR_MEDIA_TOOLS "${DR_FFMPEG_ROOT}/bin/ffmpeg.exe" "${DR_FFMPEG_ROOT}/bin/ffprobe.exe")
+    add_custom_target(dr_media_tools
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DR_MEDIA_TOOLS} "${CMAKE_CURRENT_BINARY_DIR}"
+        VERBATIM)
+    add_dependencies(DesktopReplay dr_media_tools)
 endif()
 
 if(MSVC)
@@ -402,6 +409,7 @@ if(DESKTOPREPLAY_BUILD_TESTS)
     target_link_libraries(dr_video_ui_test PRIVATE dr_capture Qt6::Widgets Qt6::Network
         Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia dwmapi)
     if(TARGET dr_encode)
+        add_dependencies(dr_video_ui_test dr_media_tools)
         target_link_libraries(dr_video_ui_test PRIVATE dr_encode)
         target_compile_definitions(dr_video_ui_test PRIVATE DR_HAS_ENCODING=1)
     endif()

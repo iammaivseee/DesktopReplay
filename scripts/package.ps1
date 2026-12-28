@@ -15,7 +15,9 @@ if (!$version -or !(Select-String -LiteralPath $scriptPath -SimpleMatch ('#defin
     throw "Installer and executable versions differ. Build Release first."
 }
 New-Item -ItemType Directory -Path $stage | Out-Null
-Copy-Item (Join-Path $build 'DesktopReplay.exe') $stage
+foreach ($exe in @('DesktopReplay.exe','ffmpeg.exe','ffprobe.exe')) {
+    Copy-Item (Join-Path $build $exe) $stage
+}
 Copy-Item (Join-Path $build '*.dll') $stage -Exclude 'gtest*.dll'
 foreach ($dir in @('generic','iconengines','imageformats','multimedia','networkinformation','platforms','qml','styles','tls')) {
     if (Test-Path (Join-Path $build $dir)) { Copy-Item (Join-Path $build $dir) $stage -Recurse }

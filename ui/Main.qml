@@ -188,7 +188,27 @@ ApplicationWindow {
                 visible: updateDialog.busy
                 indeterminate: visible && !updateDialog.downloading
                 value: updater.size > 0 ? updater.received / updater.size : 0
-                palette.highlight: window.t.accentColor
+                id: downloadBar
+                objectName: "downloadBar"
+                implicitHeight: 8
+                background: Rectangle { radius: 4; color: window.t.textSecondary; opacity: 0.32 }
+                contentItem: Item {
+                    Rectangle {
+                        objectName: "downloadFill"
+                        height: parent.height
+                        width: parent.width * (downloadBar.indeterminate ? 0.3 : downloadBar.visualPosition)
+                        radius: 4
+                        color: window.t.accentColor
+                        x: downloadBar.indeterminate ? (parent.width - width) * phase : 0
+                        property real phase: 0
+                        SequentialAnimation on phase {
+                            running: downloadBar.visible && downloadBar.indeterminate
+                            loops: Animation.Infinite
+                            NumberAnimation { to: 1; duration: 720 }
+                            NumberAnimation { to: 0; duration: 720 }
+                        }
+                    }
+                }
             }
             Label {
                 Layout.fillWidth: true
@@ -1167,17 +1187,30 @@ ApplicationWindow {
                         return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0")
                             + "." + Math.floor(ms % 1000 / 100)
                     }
+                    property bool showCover: false
+                    property bool loadingCover: false
+                    property string cover: ""
+                    Component.onDestruction: app.library.cancelPoster()
                     function choose(clip) {
+                        app.library.cancelPoster()
+                        cover = ""
+                        showCover = loadingCover = !!clip
                         player.stop()
                         selected = null
                         cutIn = 0
                         cutOut = 0
                         feedback = ""
                         selected = clip
+                        if (clip) app.library.poster(clip.name)
                     }
                     Component.onCompleted: app.library.refresh()
                     Connections {
                         target: app.library
+                        function onPosterReady(name, data) {
+                            if (!gallery.selected || gallery.selected.name !== name) return
+                            gallery.loadingCover = false
+                            gallery.cover = data
+                        }
                         function onNotice(message, ok) {
                             gallery.feedback = message
                             gallery.success = ok
@@ -1311,7 +1344,11 @@ ApplicationWindow {
                                 videoOutput: preview
                                 audioOutput: AudioOutput { id: sound; volume: 0.6 }
                                 onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
-                                onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia && seekable) position = 1
+                                onPlayingChanged: if (playing) {
+                                    gallery.showCover = false
+                                    gallery.cover = ""
+                                    app.library.cancelPoster()
+                                }
                                 onErrorOccurred: function(error, message) {
                                     if (gallery.selected) {
                                         gallery.success = false
@@ -1327,6 +1364,21 @@ ApplicationWindow {
                                 radius: 6
                                 border.color: window.t.borderColor
                                 VideoOutput { id: preview; anchors.fill: parent; anchors.margins: 1 }
+                                Image {
+                                    objectName: "posterImage"
+                                    visible: gallery.showCover
+                                    anchors.fill: parent; anchors.margins: 1
+                                    fillMode: Image.PreserveAspectFit
+                                    cache: false
+                                    source: gallery.cover
+                                }
+                                BusyIndicator { anchors.centerIn: parent; running: gallery.loadingCover && gallery.showCover }
+                                Label {
+                                    visible: gallery.showCover && !gallery.loadingCover && !gallery.cover
+                                    anchors.centerIn: parent
+                                    text: qsTr("Preview unavailable. Press Play.")
+                                    color: "white"
+                                }
                                 Label {
                                     anchors.centerIn: parent
                                     width: parent.width - 30
@@ -1352,7 +1404,7 @@ ApplicationWindow {
                                     enabled: player.seekable
                                     from: 0; to: Math.max(1, player.duration)
                                     value: player.position
-                                    onMoved: player.position = Math.round(value)
+                                    onMoved: { gallery.showCover = false; player.position = Math.round(value) }
                                     Accessible.name: qsTr("Position")
                                 }
                                 Label {

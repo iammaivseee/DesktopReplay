@@ -2,6 +2,7 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Preview unavailable. Press Play.</source><translation>Нет превью. Нажмите кнопку воспроизведения.</translation></message>
         <message><source>Change folder</source><translation>Сменить папку</translation></message>
         <message><source>Cannot save to this folder. Check access and try again.</source><translation>Не удалось сохранить в эту папку. Проверьте права доступа и повторите попытку.</translation></message>
         <message><source>Free space reserve (MiB)</source><translation>Резерв места на диске (МиБ)</translation></message>

@@ -2,6 +2,7 @@
 #include <QObject>
 #include <QFileInfo>
 #include <QHash>
+#include <QProcess>
 #include <QVariantList>
 #include <thread>
 
@@ -18,17 +19,22 @@ public:
     QVariantList clips() const { return m_clips; }
     int progress() const { return m_progress; }
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void poster(const QString& name);
+    Q_INVOKABLE void cancelPoster();
     Q_INVOKABLE bool renameClip(const QString& name, const QString& base);
     Q_INVOKABLE bool trashClip(const QString& name);
     Q_INVOKABLE bool trim(const QString& name, qint64 fromMs, qint64 toMs);
     Q_INVOKABLE void cancel();
 signals:
     void changed();
+    void posterReady(const QString& name, const QString& data);
     void progressChanged();
     void notice(const QString& text, bool ok);
 private:
     QString resolve(const QString& name) const;
     bool reject(const QString& text);
+    void extractPoster(const QString& path, bool skipBlack);
+    QProcess* m_poster = nullptr;
     QString m_path;
     QString m_root;
     QHash<QString, QFileInfo> m_files;
