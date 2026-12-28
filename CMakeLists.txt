@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 1.3.0
+    VERSION 1.4.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -297,7 +297,7 @@ endif()
 qt_add_executable(DesktopReplay WIN32
     src/main.cpp
     src/app/version.rc
-    src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/Timeline.cpp src/app/VideoCheck.cpp
+    src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/Timeline.cpp src/app/TimelineExport.cpp src/app/VideoCheck.cpp
     src/app/UpdateChecker.cpp
     src/app/GlobalHotkey.cpp
     src/presentation/ThemeManager.cpp
@@ -406,7 +406,7 @@ if(DESKTOPREPLAY_BUILD_TESTS)
     # Exercise the actual QML controls without starting capture, registering
     # shortcuts, checking GitHub or touching the user's settings.
     add_executable(dr_video_ui_test tests/ui/VideoSettings.cpp
-        src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/Timeline.cpp src/app/VideoCheck.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
+        src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/Timeline.cpp src/app/TimelineExport.cpp src/app/VideoCheck.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
         src/presentation/ThemeManager.cpp)
     target_link_libraries(dr_video_ui_test PRIVATE dr_capture Qt6::Widgets Qt6::Network
         Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia dwmapi)
@@ -419,6 +419,11 @@ if(DESKTOPREPLAY_BUILD_TESTS)
         target_compile_options(dr_video_ui_test PRIVATE /utf-8)
     endif()
     qt_add_resources(dr_video_ui_test "video_ui" PREFIX "/" FILES ui/Main.qml logo.png)
+    if(TARGET dr_encode)
+        add_test(NAME Editor.TracksAndSplices COMMAND dr_video_ui_test --montage)
+        set_tests_properties(Editor.TracksAndSplices PROPERTIES TIMEOUT 90
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${_dr_qt_bin_dir}/../plugins/platforms")
+    endif()
     add_test(NAME VideoSettings.SavesAndDiscardsProfiles COMMAND dr_video_ui_test)
     set_tests_properties(VideoSettings.SavesAndDiscardsProfiles PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 60

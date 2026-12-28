@@ -2,6 +2,20 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Cannot start export. Refresh the recording.</source><translation>Не удалось начать экспорт. Обновите список записей.</translation></message>
+        <message><source>Saved</source><translation>Сохранено</translation></message>
+        <message><source>Export a copy</source><translation>Экспорт копии</translation></message>
+        <message><source>Approx. %1 MiB</source><translation>Примерно %1 МиБ</translation></message>
+        <message><source>Separate tracks (%1)</source><translation>Раздельные дорожки (%1)</translation></message>
+        <message><source>Mix to one track</source><translation>Объединить в одну дорожку</translation></message>
+        <message><source>One audio track</source><translation>Одна звуковая дорожка</translation></message>
+        <message><source>The estimate uses the original bitrate. The final size may differ.</source><translation>Размер рассчитан по битрейту исходника. После обработки он может измениться.</translation></message>
+        <message><source>Export</source><translation>Экспорт</translation></message>
+        <message><source>Preparing preview</source><translation>Готовим предпросмотр</translation></message>
+        <message><source>Exporting</source><translation>Экспортируем</translation></message>
+        <message><source>Edited preview</source><translation>Предпросмотр монтажа</translation></message>
+        <message><source>Back to editing</source><translation>Вернуться к монтажу</translation></message>
+        <message><source>Listen to this track only</source><translation>Прослушать только эту дорожку</translation></message>
         <message><source>Save project</source><translation>Сохранить проект</translation></message>
         <message><source>Open project</source><translation>Открыть проект</translation></message>
         <message><source>Project saved beside the recording</source><translation>Проект сохранён рядом с записью</translation></message>
@@ -1141,6 +1155,11 @@
         <message><source>The selected window was closed. Recording stopped.</source><translation>Окно закрыто. Запись остановлена.</translation></message>
         <message><source>Window capture unavailable (0x%1).</source><translation>Захват окна недоступен (0x%1).</translation></message>
         <message><source>Window capture could not start.</source><translation>Не удалось начать запись окна.</translation></message>
+    </context>
+    <context>
+        <name>dr::Timeline</name>
+        <message><source>Not enough free space for this export.</source><translation>Недостаточно места для экспорта.</translation></message>
+        <message><source>Cannot export the recording. Check disk space and the source file.</source><translation>Не удалось экспортировать запись. Проверьте свободное место и исходный файл.</translation></message>
     </context>
     <context>
         <name>dr::ReplayLibrary</name>

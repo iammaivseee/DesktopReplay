@@ -30,6 +30,8 @@ Timeline::~Timeline() { close(); }
 
 void Timeline::close()
 {
+    stopJob();
+    m_temp.reset();
     if (m_scan) {
         auto* p = std::exchange(m_scan, nullptr);
         p->kill();

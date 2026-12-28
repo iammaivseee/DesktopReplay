@@ -1273,6 +1273,98 @@ ApplicationWindow {
                     objectName: "galleryPage"
                     spacing: window.editing ? 5 : 12
                     readonly property var editor: app.library.editor
+                    property string previewFile: ""
+                    property bool preparing: false
+                    property int resumeMs: 0
+                    property bool resumePending: false
+                    function renderEdit(preview,solo) {
+                        player.pause()
+                        feedback = ""
+                        resumeMs = player.position
+                        preparing = preview
+                        if (!editor.render(preview,preview || exportMode.currentIndex === 1,!preview && exportType.currentIndex===1,solo)) {
+                            preparing = false
+                            if (!feedback) report(false,qsTr("Cannot start export. Refresh the recording."))
+                        }
+                    }
+                    function returnToSource() {
+                        player.pause()
+                        resumePending = true
+                        previewFile = ""
+                        feedback = ""
+                    }
+                    Connections {
+                        target: gallery.editor
+                        function onRendered(file,isPreview,error) {
+                            if (error) gallery.report(false,error)
+                            else if (!isPreview) {
+                                app.library.refresh()
+                                gallery.report(true,qsTr("Saved") + "   " + decodeURIComponent(file.toString().split("/").pop()))
+                            } else if (gallery.preparing) {
+                                gallery.showCover = false
+                                gallery.previewFile = file.toString()
+                            }
+                            gallery.preparing = false
+                        }
+                    }
+                    Dialog {
+                        id: exportDialog
+                        objectName: "exportDialog"
+                        modal: true
+                        anchors.centerIn: parent
+                        width: Math.min(gallery.width-20,420)
+                        title: qsTr("Export a copy")
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: 10
+                            Label {
+                                text: gallery.clock(editor.length) + "   ·   " + qsTr("Approx. %1 MiB").arg(editor.estimate.toFixed(1))
+                                color: window.t.textPrimary
+                            }
+                            ThemedComboBox { id: exportType; Layout.fillWidth: true; model: ["MP4","MKV"] }
+                            ThemedComboBox {
+                                id: exportMode
+                                Layout.fillWidth: true
+                                model: editor.names.length > 1 ? [qsTr("Separate tracks (%1)").arg(editor.names.length),qsTr("Mix to one track")]
+                                       : [editor.names.length ? qsTr("One audio track") : qsTr("Video only")]
+                                enabled: editor.names.length>1
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("The estimate uses the original bitrate. The final size may differ.")
+                                wrapMode: Text.Wrap
+                                color: window.t.textSecondary
+                            }
+                            RowLayout {
+                                Item { Layout.fillWidth: true }
+                                ActionButton { text: qsTr("Cancel"); onClicked: exportDialog.close() }
+                                ActionButton { text: qsTr("Export"); prominent: true; onClicked: { exportDialog.close(); gallery.renderEdit(false,-1) } }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        visible: window.editing && editor.progress >= 0
+                        Layout.fillWidth: true
+                        Label {
+                            color: window.t.textPrimary
+                            text: (gallery.preparing ? qsTr("Preparing preview") : qsTr("Exporting")) + "   " + editor.progress + "%"
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true; from: 0; to: 100; value: editor.progress
+                            background: Rectangle { implicitHeight: 6; radius: 3; color: "#84888d" }
+                            contentItem: Item {
+                                implicitHeight: 6
+                                Rectangle { width: parent.width*Math.max(0,editor.progress)/100; height: parent.height; color: window.t.accentColor; radius: 3 }
+                            }
+                        }
+                        ActionButton { text: qsTr("Cancel"); onClicked: { editor.cancel(); gallery.preparing = false } }
+                    }
+                    RowLayout {
+                        visible: gallery.previewFile.length > 0 && !window.galleryFull
+                        Layout.fillWidth: true
+                        Label { Layout.fillWidth: true; text: qsTr("Edited preview"); color: window.t.textPrimary }
+                        ActionButton { text: qsTr("Back to editing"); prominent: true; onClicked: gallery.returnToSource() }
+                    }
                     function startEditing() {
                         player.pause()
                         feedback = ""
@@ -1307,7 +1399,7 @@ ApplicationWindow {
                         }
                     }
                     property var selected: null
-                    readonly property bool shortcuts: !!selected && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
+                    readonly property bool shortcuts: !!selected && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
                         && !(window.activeFocusItem instanceof TextInput) && !(window.activeFocusItem instanceof TextEdit)
                         && !updateDialog.visible && !unsavedDialog.visible && !durationDialog.visible
                     function togglePlay() { if (player.playing) player.pause(); else player.play() }
@@ -1497,7 +1589,12 @@ ApplicationWindow {
                             MediaPlayer {
                                 id: player
                                 objectName: "clipPlayer"
-                                source: galleryLoader.showing && gallery.selected ? gallery.selected.url : ""
+                                source: galleryLoader.showing && gallery.selected ? (gallery.previewFile || gallery.selected.url) : ""
+                                onMediaStatusChanged: {
+                                    if (mediaStatus !== MediaPlayer.LoadedMedia) return
+                                    if (gallery.previewFile) play()
+                                    else if (gallery.resumePending) { gallery.resumePending = false; gallery.seek(gallery.resumeMs) }
+                                }
                                 videoOutput: preview
                                 audioOutput: AudioOutput { id: sound; objectName: "playerSound"; volume: 0.6 }
                                 onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
@@ -1572,7 +1669,7 @@ ApplicationWindow {
                                 visible: !!gallery.selected
                                 Layout.fillWidth: true
                                 spacing: 3
-                                PlayerButton { symbol: "prev"; label: qsTr("Previous frame"); enabled: player.seekable; onClicked: gallery.step(false) }
+                                PlayerButton { symbol: "prev"; label: qsTr("Previous frame"); enabled: player.seekable && !gallery.previewFile; onClicked: gallery.step(false) }
                                 PlayerButton {
                                     objectName: "playClip"
                                     symbol: player.playing ? "pause" : "play"
@@ -1581,7 +1678,7 @@ ApplicationWindow {
                                     enabled: player.hasVideo
                                     onClicked: gallery.togglePlay()
                                 }
-                                PlayerButton { symbol: "next"; label: qsTr("Next frame"); enabled: player.seekable; onClicked: gallery.step(true) }
+                                PlayerButton { symbol: "next"; label: qsTr("Next frame"); enabled: player.seekable && !gallery.previewFile; onClicked: gallery.step(true) }
                                 Item { Layout.fillWidth: true }
                                 PlayerButton {
                                     symbol: sound.muted || !sound.volume ? "mute" : "sound"
@@ -1672,7 +1769,8 @@ ApplicationWindow {
                     Loader {
                         id: montage
                         active: window.editing
-                        visible: active && !window.galleryFull
+                        enabled: editor.progress < 0
+                        visible: active && !window.galleryFull && !gallery.previewFile
                         Layout.fillWidth: true
                         Layout.preferredHeight: item ? item.implicitHeight : 0
                         sourceComponent: ColumnLayout {
@@ -1683,7 +1781,7 @@ ApplicationWindow {
                             property int lane: -1
                             property int zoom: 1
                             readonly property int rowH: gallery.height < 575 ? 38 : 54
-                            readonly property int side: gallery.width < 850 ? 214 : 242
+                            readonly property int side: gallery.width < 850 ? 236 : 266
                             readonly property var dataModel: editor.state
                             readonly property int dur: Math.max(1, editor.duration)
                             readonly property int rows: editor.names.length + 1
@@ -1766,6 +1864,12 @@ ApplicationWindow {
                                                     label: track.off ? qsTr("Unmute") : qsTr("Mute")
                                                     Layout.preferredWidth: 26
                                                     onClicked: editor.audio(track.index,track.level,!track.off)
+                                                }
+                                                PlayerButton {
+                                                    symbol: "play"; label: qsTr("Listen to this track only")
+                                                    Layout.preferredWidth: 24
+                                                    enabled: !track.off && track.level>0
+                                                    onClicked: gallery.renderEdit(true,track.index)
                                                 }
                                                 ThemedSlider {
                                                     id: gain
@@ -1886,7 +1990,9 @@ ApplicationWindow {
                                 ActionButton { text: qsTr("Open project"); onClicked: gallery.project(false) }
                                 ActionButton { text: qsTr("Save project") + (editor.dirty ? " *" : ""); onClicked: gallery.project(true) }
                                 Item { Layout.fillWidth: true }
-                                Label { text: qsTr("Result") + "   " + gallery.clock(editor.length); color: window.t.textPrimary }
+                                Label { text: (gallery.width<820 ? "" : qsTr("Result") + "   ") + gallery.clock(editor.length); color: window.t.textPrimary }
+                                ActionButton { text: qsTr("Preview"); onClicked: gallery.renderEdit(true,-1) }
+                                ActionButton { text: qsTr("Export"); prominent: true; onClicked: exportDialog.open() }
                             }
                         }
                     }

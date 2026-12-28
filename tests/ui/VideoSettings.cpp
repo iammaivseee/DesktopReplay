@@ -19,6 +19,7 @@
 #ifdef DR_HAS_ENCODING
 #include "replay/SnapshotExporter.hpp"
 #include "TestAudio.hpp"
+#include "TestMontage.hpp"
 #endif
 #include <cstdio>
 
@@ -36,6 +37,9 @@ static QQuickItem* visualChild(QQuickItem* parent, const QString& name)
 int main(int argc, char** argv)
 {
     QApplication qt(argc, argv);
+#ifdef DR_HAS_ENCODING
+    if (qt.arguments().contains("--montage")) return fixture::montage(qt.arguments().contains("--stress"));
+#endif
     QQuickStyle::setStyle("Basic");
     const auto previews = qEnvironmentVariable("DR_UI_PREVIEWS");
     QTranslator translator;
@@ -214,13 +218,49 @@ int main(int argc, char** argv)
         editingWindow->resize(760,540);
         CHECK_UI(preview("editor-small"));
         editingWindow->resize(1000,720);
+        const auto original = QFileInfo(src).size();
+        QString output;
+        const auto handle = QObject::connect(edit,&dr::Timeline::rendered,[&](QUrl url,bool,QString error) {
+            output = url.toLocalFile();
+            if (!error.isEmpty()) qWarning() << error;
+        });
+        CHECK_UI(edit->render(false,false,false,-1));
+        CHECK_UI(!edit->render(false,false,false,-1));
+        edit->cancel();
+        CHECK_UI(edit->progress()<0 && output.isEmpty());
+        CHECK_UI(edit->render(false,false,false,-1));
+        CHECK_UI(waitUntil([&]{return edit->progress()<0;}) && !output.isEmpty());
+        CHECK_UI(fixture::level(fixture::decode(output,0),600)>0.03);
+        const auto muted = fixture::level(fixture::decode(output,1),1000);
+        CHECK_UI(muted>=0 && muted<0.001 && fixture::level(fixture::decode(output,1,1700),1000)>0.02);
+        QProcess probe;
+        probe.start(qt.applicationDirPath()+"/ffprobe.exe",{"-v","error","-show_entries","stream=duration","-of","csv=p=0",output});
+        CHECK_UI(probe.waitForFinished(6000));
+        const auto lengths = probe.readAllStandardOutput().trimmed().split('\n');
+        std::fprintf(stderr,"Export duration (s): %s\n",lengths.join(", ").constData());
+        CHECK_UI(lengths.size()==3);
+        for (const auto& len : lengths) CHECK_UI(qAbs(len.trimmed().toDouble()-2.5)<0.04);
+        CHECK_UI(edit->render(false,true,true,-1));
+        CHECK_UI(waitUntil([&]{return edit->progress()<0;}) && output.endsWith(".mkv"));
+        const auto combined = fixture::decode(output,0,1700);
+        CHECK_UI(fixture::level(combined,600)>0.03 && fixture::level(combined,1000)>0.02);
+        CHECK_UI(fixture::decode(output,1).isEmpty());
+        CHECK_UI(QMetaObject::invokeMethod(gallery,"renderEdit",Q_ARG(QVariant,true),Q_ARG(QVariant,1)));
+        CHECK_UI(waitUntil([&]{return edit->progress()<0;}) && output.endsWith("preview.mp4"));
+        const auto solo = fixture::decode(output,0,1700);
+        CHECK_UI(fixture::level(solo,1000)>0.02 && fixture::level(solo,600)<0.001);
+        CHECK_UI(waitUntil([&]{return player->property("playing").toBool();}));
+        CHECK_UI(QMetaObject::invokeMethod(gallery,"returnToSource"));
+        CHECK_UI(waitUntil([&]{return !gallery->property("resumePending").toBool();}));
+        CHECK_UI(QFileInfo(src).size()==original);
+        QObject::disconnect(handle);
         CHECK_UI(QMetaObject::invokeMethod(gallery,"finishEditing"));
         CHECK_UI(!window->property("editing").toBool());
         CHECK_UI(lib->trim(selected, 350, 1900));
         CHECK_UI(!lib->trim(selected, 350, 1900));
         CHECK_UI(!app.setRecordingDirectory(destinations.path()));
         CHECK_UI(waitUntil([&]{ return lib->progress() < 0; }));
-        CHECK_UI(lib->clips().size() == 3);
+        CHECK_UI(lib->clips().size() == 5);
         CHECK_UI(QFileInfo::exists(src));
         auto* view = qobject_cast<QQuickWindow*>(window);
         view->resize(760,540);

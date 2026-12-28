@@ -3,6 +3,9 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QVariantMap>
+#include <QTemporaryDir>
+#include <QUrl>
+#include <memory>
 
 namespace dr {
 class Timeline final : public QObject {
@@ -13,6 +16,8 @@ class Timeline final : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
+    Q_PROPERTY(int progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(double estimate READ estimate NOTIFY changed)
     Q_PROPERTY(QString strip READ strip NOTIFY scanned)
     Q_PROPERTY(QVariantList waves READ waves NOTIFY scanned)
     Q_PROPERTY(QStringList names READ names NOTIFY scanned)
@@ -25,6 +30,10 @@ public:
     Q_INVOKABLE void audio(int track, int gain, bool muted);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
+    int progress() const { return m_progress; }
+    double estimate() const;
+    Q_INVOKABLE bool render(bool preview, bool mix, bool mkv, int solo);
+    Q_INVOKABLE void cancel();
     Q_INVOKABLE bool save();
     Q_INVOKABLE bool load();
     QVariantMap state() const { return m_history.value(m_index); }
@@ -39,7 +48,14 @@ public:
 signals:
     void changed();
     void scanned();
+    void progressChanged();
+    void rendered(const QUrl& file, bool preview, const QString& error);
 private:
+    void stopJob();
+    QStringList arguments(bool preview, bool mix, bool mkv, int solo) const;
+    std::unique_ptr<QTemporaryDir> m_temp;
+    QProcess* m_job = nullptr;
+    int m_progress = -1;
     bool push(const QVariantMap& next);
     bool valid(const QVariantMap& next) const;
     bool current() const;

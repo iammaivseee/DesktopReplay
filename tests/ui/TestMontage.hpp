@@ -1,0 +1,73 @@
+#pragma once
+#include "app/Timeline.hpp"
+#include <QTemporaryDir>
+#include <QThread>
+#include <QElapsedTimer>
+
+namespace fixture {
+inline int montage(bool stress)
+{
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) return 1;
+    const auto src = tmp.filePath("original.mp4");
+    auto run = [](QString exe, QStringList args) {
+        QProcess tool;
+        tool.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        tool.start(QCoreApplication::applicationDirPath()+"/"+exe+".exe", args);
+        if (!tool.waitForFinished(120000) || tool.exitCode()) return QByteArray();
+        return tool.readAllStandardOutput();
+    };
+    const QString size = stress ? "1920x1080:r=60" : "320x180:r=30";
+    run("ffmpeg",{"-v","error","-nostdin","-f","lavfi","-i","testsrc2=s="+size+":d=24",
+                  "-f","lavfi","-i","sine=frequency=600:sample_rate=48000:duration=24",
+                  "-f","lavfi","-i","sine=frequency=1000:sample_rate=48000:duration=24",
+                  "-map","0:v","-map","1:a","-map","2:a","-c:v","libx264","-preset","ultrafast",
+                  "-threads:v","3","-g","60","-c:a","aac",src});
+    if (QFileInfo(src).size() < 10240) return 2;
+    dr::Timeline edit;
+    if (!edit.open(src,24000,2,0) || !edit.cut(1,5000,8000) || !edit.cut(-1,15000,20000)
+        || !edit.cut(-2,9000,10000) || edit.length()!=19000) return 3;
+    QString out;
+    QObject::connect(&edit,&dr::Timeline::rendered,[&](QUrl url,bool,QString error) {
+        out = url.toLocalFile();
+        if (!error.isEmpty()) std::fprintf(stderr,"%s\n",qPrintable(error));
+    });
+    QElapsedTimer clock;
+    clock.start();
+    std::puts("rendering");
+    std::fflush(stdout);
+    if (!edit.render(false,false,false,-1)) return 4;
+    int peakProgress = 0;
+    while (edit.progress()>=0 && clock.elapsed()<120000) {
+        peakProgress = qMax(peakProgress,edit.progress());
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    std::printf("render ms=%lld, peak progress=%d\n",clock.elapsed(),peakProgress);
+    if (out.isEmpty() || (stress && peakProgress<1)) return 5;
+    const auto lengths = run("ffprobe",{"-v","error","-show_entries","stream=duration","-of","csv=p=0",out}).trimmed().split('\n');
+    if (lengths.size()!=3) return 6;
+    for (const auto& len : lengths) {
+        std::printf("duration=%.6f\n",len.trimmed().toDouble());
+        if (qAbs(len.trimmed().toDouble()-19.)>0.034) return 7;
+    }
+    for (int ms : {4750,5100,7700,8050,14800,15000,18500}) {
+        const double system = level(decode(out,0,ms),600), mic = level(decode(out,1,ms),1000);
+        std::printf("ms=%d system=%.4f mic=%.4f\n",ms,system,mic);
+        const bool quiet = ms>=5000 && ms<8000;
+        if (system<0.10 || mic<0 || (quiet ? mic>0.001 : mic<0.10)) return 8;
+    }
+    for (auto ts : {"8.5","9.5","10.5"}) {
+        const auto frame = run("ffmpeg",{"-v","error","-nostdin","-ss",ts,"-i",out,"-frames:v","1","-vf","scale=1:1,format=gray","-f","rawvideo","pipe:1"});
+        if (frame.size()!=1 || ((quint8(frame[0])<8) != (QString(ts)=="9.5"))) return 9;
+    }
+    if (!edit.save() || edit.dirty()) return 10;
+    edit.close();
+    if (!edit.open(src,24000,2,0) || !edit.load() || edit.length()!=19000) return 11;
+    QFile project(src+".desktopreplay.json");
+    if (!project.open(QIODevice::WriteOnly) || project.write("{}")!=2) return 12;
+    project.close();
+    if (edit.load() || edit.length()!=19000) return 13;
+    return 0;
+}
+}
