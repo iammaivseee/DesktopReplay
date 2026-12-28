@@ -2,6 +2,28 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Save project</source><translation>Сохранить проект</translation></message>
+        <message><source>Open project</source><translation>Открыть проект</translation></message>
+        <message><source>Project saved beside the recording</source><translation>Проект сохранён рядом с записью</translation></message>
+        <message><source>Cannot save the project</source><translation>Не удалось сохранить проект</translation></message>
+        <message><source>Project opened</source><translation>Проект открыт</translation></message>
+        <message><source>No matching project for this recording</source><translation>Подходящий проект для этой записи не найден</translation></message>
+        <message><source>Save project before leaving?</source><translation>Сохранить проект перед выходом?</translation></message>
+        <message><source>Undo</source><translation>Отменить действие</translation></message>
+        <message><source>Redo</source><translation>Повторить действие</translation></message>
+        <message><source>Split at cursor</source><translation>Разрезать по курсору</translation></message>
+        <message><source>Set selection start</source><translation>Начало выделения</translation></message>
+        <message><source>Set selection end</source><translation>Конец выделения</translation></message>
+        <message><source>All tracks</source><translation>Все дорожки</translation></message>
+        <message><source>Video only</source><translation>Только видео</translation></message>
+        <message><source>Silence</source><translation>Заглушить</translation></message>
+        <message><source>Black out</source><translation>Убрать кадры</translation></message>
+        <message><source>Cut range</source><translation>Вырезать</translation></message>
+        <message><source>Zoom out</source><translation>Уменьшить масштаб</translation></message>
+        <message><source>Zoom in</source><translation>Увеличить масштаб</translation></message>
+        <message><source>Result</source><translation>Результат</translation></message>
+        <message><source>Source</source><translation>Исходник</translation></message>
+        <message><source>Select a different range. Keep at least one frame.</source><translation>Выберите другой диапазон. Оставьте хотя бы один кадр.</translation></message>
         <message><source>Set start</source><translation>Отметить начало</translation></message>
         <message><source>Set end</source><translation>Отметить конец</translation></message>
         <message><source>Previous frame</source><translation>Предыдущий кадр</translation></message>

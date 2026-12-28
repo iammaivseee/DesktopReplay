@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include "app/Timeline.hpp"
 #include <QFileInfo>
 #include <QHash>
 #include <QProcess>
@@ -10,6 +11,7 @@ namespace dr {
 class ReplayLibrary final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList clips READ clips NOTIFY changed)
+    Q_PROPERTY(QObject* editor READ editor CONSTANT)
     Q_PROPERTY(int progress READ progress NOTIFY progressChanged)
 public:
     explicit ReplayLibrary(QObject* parent = nullptr) : QObject(parent) {}
@@ -18,6 +20,8 @@ public:
     void setDirectory(const QString& path);
     QVariantList clips() const { return m_clips; }
     int progress() const { return m_progress; }
+    QObject* editor() { return &m_editor; }
+    Q_INVOKABLE bool openEditor(const QString& name, int ms, int tracks);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void poster(const QString& name);
     Q_INVOKABLE void cancelPoster();
@@ -36,6 +40,7 @@ private:
     QString resolve(const QString& name) const;
     bool reject(const QString& text);
     void extractPoster(const QString& path, bool skipBlack);
+    Timeline m_editor;
     QProcess* m_poster = nullptr;
     QProcess* m_step = nullptr;
     QString m_path;

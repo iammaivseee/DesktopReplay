@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 1.2.0
+    VERSION 1.3.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -297,7 +297,7 @@ endif()
 qt_add_executable(DesktopReplay WIN32
     src/main.cpp
     src/app/version.rc
-    src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/VideoCheck.cpp
+    src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/Timeline.cpp src/app/VideoCheck.cpp
     src/app/UpdateChecker.cpp
     src/app/GlobalHotkey.cpp
     src/presentation/ThemeManager.cpp
@@ -406,7 +406,7 @@ if(DESKTOPREPLAY_BUILD_TESTS)
     # Exercise the actual QML controls without starting capture, registering
     # shortcuts, checking GitHub or touching the user's settings.
     add_executable(dr_video_ui_test tests/ui/VideoSettings.cpp
-        src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/VideoCheck.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
+        src/app/Application.cpp src/app/GameSources.cpp src/app/ReplayLibrary.cpp src/app/Timeline.cpp src/app/VideoCheck.cpp src/app/GlobalHotkey.cpp src/app/UpdateChecker.cpp
         src/presentation/ThemeManager.cpp)
     target_link_libraries(dr_video_ui_test PRIVATE dr_capture Qt6::Widgets Qt6::Network
         Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia dwmapi)

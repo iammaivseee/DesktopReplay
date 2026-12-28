@@ -7,6 +7,7 @@ ApplicationWindow {
     id: window
     readonly property var t: themeManager.colors
     property string currentPage: "Overview"
+    property bool editing: false
     property bool galleryFull: false
     property bool wasMaximized: false
     function toggleFull() {
@@ -532,11 +533,19 @@ ApplicationWindow {
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
-        indicator: Text {
+        indicator: Item {
+            width: 10; height: 6
             x: box.width - width - 10
             y: box.topPadding + (box.availableHeight - height) / 2
-            text: "\u25BE"
-            color: window.t.textSecondary
+            Repeater {
+                model: 2
+                Rectangle {
+                    required property int index
+                    x: index * 4; y: 2; width: 6; height: 1.5
+                    rotation: index ? -45 : 45
+                    color: window.t.textSecondary
+                }
+            }
         }
         popup: Popup {
             y: box.height + 4
@@ -1173,7 +1182,7 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
         Rectangle {
-            visible: !window.galleryFull
+            visible: !window.editing && !window.galleryFull
             Layout.preferredWidth: 190
             Layout.fillHeight: true
             color: t.navigationBackground
@@ -1257,13 +1266,48 @@ ApplicationWindow {
                 id: galleryLoader
                 anchors.fill: parent
                 anchors.margins: width < 670 ? 14 : 24
-                active: window.currentPage === "Library" && window.visible && window.visibility !== Window.Minimized
+                readonly property bool showing: window.visible && window.visibility !== Window.Minimized
+                active: window.currentPage === "Library" && (showing || window.editing)
                 sourceComponent: ColumnLayout {
                     id: gallery
                     objectName: "galleryPage"
-                    spacing: 12
+                    spacing: window.editing ? 5 : 12
+                    readonly property var editor: app.library.editor
+                    function startEditing() {
+                        player.pause()
+                        feedback = ""
+                        if (app.library.openEditor(selected.name,player.duration,player.audioTracks.length))
+                            window.editing = true
+                    }
+                    function report(ok,msg) { success = ok; feedback = msg }
+                    function project(save) {
+                        const ok = save ? editor.save() : editor.load()
+                        report(ok,save ? (ok ? qsTr("Project saved beside the recording") : qsTr("Cannot save the project"))
+                                       : (ok ? qsTr("Project opened") : qsTr("No matching project for this recording")))
+                        return ok
+                    }
+                    function finishEditing() {
+                        if (editor.dirty) leaveEditor.open()
+                        else exitEditor()
+                    }
+                    function exitEditor() {
+                        window.editing = false
+                        editor.close()
+                        feedback = ""
+                    }
+                    Dialog {
+                        id: leaveEditor
+                        modal: true
+                        anchors.centerIn: parent
+                        title: qsTr("Save project before leaving?")
+                        RowLayout {
+                            ActionButton { text: qsTr("Save project"); prominent: true; onClicked: if (gallery.project(true)) { leaveEditor.close(); gallery.exitEditor() } }
+                            ActionButton { text: qsTr("Discard"); onClicked: { leaveEditor.close(); gallery.exitEditor() } }
+                            ActionButton { text: qsTr("Cancel"); onClicked: leaveEditor.close() }
+                        }
+                    }
                     property var selected: null
-                    readonly property bool shortcuts: !!selected && !editClip.visible && !searchClips.activeFocus
+                    readonly property bool shortcuts: !!selected && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
                         && !(window.activeFocusItem instanceof TextInput) && !(window.activeFocusItem instanceof TextEdit)
                         && !updateDialog.visible && !unsavedDialog.visible && !durationDialog.visible
                     function togglePlay() { if (player.playing) player.pause(); else player.play() }
@@ -1295,7 +1339,10 @@ ApplicationWindow {
                     property bool showCover: false
                     property bool loadingCover: false
                     property string cover: ""
-                    Component.onDestruction: app.library.cancelPoster()
+                    Component.onDestruction: {
+                        app.library.cancelPoster()
+                        if (window.editing) { editor.close(); window.editing = false }
+                    }
                     function choose(clip) {
                         app.library.cancelPoster()
                         cover = ""
@@ -1322,13 +1369,13 @@ ApplicationWindow {
                             gallery.success = ok
                         }
                         function onChanged() {
-                            if (gallery.selected && !app.library.clips.some(c => c.name === gallery.selected.name))
+                            if (!window.editing && gallery.selected && !app.library.clips.some(c => c.name === gallery.selected.name))
                                 gallery.choose(null)
                         }
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        visible: !window.galleryFull
+                        visible: !window.editing && !window.galleryFull
                         Label { Layout.fillWidth: true; text: qsTr("Gallery"); color: window.t.textPrimary; font.pixelSize: 28; font.weight: Font.DemiBold }
                         ActionButton { text: qsTr("Refresh"); onClicked: app.library.refresh() }
                         ActionButton { text: qsTr("Open folder"); onClicked: app.openOutputFolder() }
@@ -1336,7 +1383,7 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         color: window.t.textSecondary
-                        visible: !window.galleryFull
+                        visible: !window.editing && !window.galleryFull
                         text: app.outputDirectory
                         textFormat: Text.PlainText
                         elide: Text.ElideMiddle
@@ -1361,7 +1408,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: gallery.compact ? 10 : 18
                         ColumnLayout {
-                            visible: !window.galleryFull
+                            visible: !window.editing && !window.galleryFull
                             Layout.preferredWidth: Math.min(320, gallery.width * 0.32)
                             Layout.maximumWidth: Layout.preferredWidth
                             Layout.fillHeight: true
@@ -1439,7 +1486,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                visible: !window.galleryFull
+                                visible: !window.editing && !window.galleryFull
                                 text: gallery.selected ? gallery.selected.name : qsTr("Preview")
                                 textFormat: Text.PlainText
                                 elide: Text.ElideMiddle
@@ -1450,7 +1497,7 @@ ApplicationWindow {
                             MediaPlayer {
                                 id: player
                                 objectName: "clipPlayer"
-                                source: gallery.selected ? gallery.selected.url : ""
+                                source: galleryLoader.showing && gallery.selected ? gallery.selected.url : ""
                                 videoOutput: preview
                                 audioOutput: AudioOutput { id: sound; objectName: "playerSound"; volume: 0.6 }
                                 onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
@@ -1554,7 +1601,7 @@ ApplicationWindow {
                                 }
                             }
                             RowLayout {
-                                visible: !window.galleryFull && !!gallery.selected && player.duration > 0
+                                visible: !window.editing && !window.galleryFull && !!gallery.selected && player.duration > 0
                                 Layout.fillWidth: true
                                 spacing: 4
                                 PlayerButton {
@@ -1576,7 +1623,7 @@ ApplicationWindow {
                                 }
                             }
                             Label {
-                                visible: !window.galleryFull && !!gallery.selected && player.duration > 0 && gallery.height >= 550
+                                visible: !window.editing && !window.galleryFull && !!gallery.selected && player.duration > 0 && gallery.height >= 550
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 wrapMode: Text.Wrap
@@ -1585,7 +1632,7 @@ ApplicationWindow {
                                 font.pixelSize: 12
                             }
                             RowLayout {
-                                visible: !window.galleryFull && !!gallery.selected && player.audioTracks.length > 1
+                                visible: !window.editing && !window.galleryFull && !!gallery.selected && player.audioTracks.length > 1
                                 Layout.fillWidth: true
                                 Label { text: qsTr("Audio track"); color: window.t.textSecondary }
                                 ThemedComboBox {
@@ -1596,7 +1643,7 @@ ApplicationWindow {
                                 }
                             }
                             Flow {
-                                visible: !window.galleryFull && !!gallery.selected
+                                visible: !window.editing && !window.galleryFull && !!gallery.selected
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: childrenRect.height
                                 spacing: 6
@@ -1611,8 +1658,235 @@ ApplicationWindow {
                                         app.library.trim(gallery.selected.name, gallery.cutIn, gallery.cutOut)
                                     }
                                 }
+                                ActionButton {
+                                    text: qsTr("Edit")
+                                    objectName: "openEditor"
+                                    enabled: player.hasVideo && player.duration > 0
+                                    onClicked: gallery.startEditing()
+                                }
                                 ActionButton { text: qsTr("Rename"); onClicked: editClip.begin(false) }
                                 ActionButton { text: qsTr("Delete"); onClicked: editClip.begin(true) }
+                            }
+                        }
+                    }
+                    Loader {
+                        id: montage
+                        active: window.editing
+                        visible: active && !window.galleryFull
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: item ? item.implicitHeight : 0
+                        sourceComponent: ColumnLayout {
+                            id: desk
+                            objectName: "editorPanel"
+                            property int first: 0
+                            property int last: 0
+                            property int lane: -1
+                            property int zoom: 1
+                            readonly property int rowH: gallery.height < 575 ? 38 : 54
+                            readonly property int side: gallery.width < 850 ? 214 : 242
+                            readonly property var dataModel: editor.state
+                            readonly property int dur: Math.max(1, editor.duration)
+                            readonly property int rows: editor.names.length + 1
+                            readonly property int low: Math.min(first,last)
+                            readonly property int high: Math.max(first,last)
+                            function trackName(i) {
+                                const n = editor.names[i]
+                                return n === "Microphone" ? qsTr("Microphone") : n === "System audio" ? qsTr("System audio")
+                                       : (!n || n === "SoundHandler" ? qsTr("Track %1").arg(i+1) : n)
+                            }
+                            function zoomBy(factor) {
+                                zoom = Math.max(1,Math.min(16,zoom*factor))
+                                Qt.callLater(function() {
+                                    lanes.contentX = Math.max(0,Math.min(lanes.contentWidth-lanes.width,player.position/dur*lanes.contentWidth-lanes.width/2))
+                                })
+                            }
+                            function removeRange() {
+                                if (editor.cut(lane,low,high)) { first = last = 0; gallery.feedback = "" }
+                                else gallery.report(false, qsTr("Select a different range. Keep at least one frame."))
+                            }
+                            spacing: 5
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+                                PlayerButton { symbol: "undo"; label: qsTr("Undo"); enabled: editor.canUndo; onClicked: editor.undo() }
+                                PlayerButton { symbol: "redo"; label: qsTr("Redo"); enabled: editor.canRedo; onClicked: editor.redo() }
+                                PlayerButton { symbol: "cut"; label: qsTr("Split at cursor"); onClicked: editor.split(player.position) }
+                                PlayerButton { symbol: "in"; label: qsTr("Set selection start"); onClicked: desk.first = player.position }
+                                Label { text: gallery.clock(desk.low) + " – " + gallery.clock(desk.high); color: window.t.textPrimary; font.pixelSize: 12 }
+                                PlayerButton { symbol: "out"; label: qsTr("Set selection end"); onClicked: desk.last = player.position }
+                                ThemedComboBox {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 105
+                                    model: [qsTr("All tracks"),qsTr("Video only")].concat(Array.from(editor.names, (n,i) => desk.trackName(i)))
+                                    currentIndex: desk.lane === -1 ? 0 : desk.lane === -2 ? 1 : desk.lane + 2
+                                    onActivated: function(i) { desk.lane = i===0 ? -1 : i===1 ? -2 : i-2 }
+                                }
+                                ActionButton {
+                                    text: desk.lane >= 0 ? qsTr("Silence") : desk.lane === -2 ? qsTr("Black out") : qsTr("Cut range")
+                                    enabled: desk.high > desk.low
+                                    onClicked: desk.removeRange()
+                                }
+                                PlayerButton { symbol: "minus"; label: qsTr("Zoom out"); enabled: desk.zoom>1; onClicked: desk.zoomBy(0.5) }
+                                PlayerButton { symbol: "plus"; label: qsTr("Zoom in"); enabled: desk.zoom<16; onClicked: desk.zoomBy(2) }
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                                implicitHeight: 24 + Math.min(3,desk.rows)*desk.rowH + 10
+                                clip: true
+                                Column {
+                                    y: -lanes.contentY
+                                    width: desk.side-4
+                                    Label {
+                                        height: 24; width: parent.width
+                                        color: window.t.textSecondary; font.pixelSize: 12
+                                        text: qsTr("Source") + "   " + gallery.clock(desk.dur)
+                                    }
+                                    Rectangle {
+                                        width: parent.width; height: desk.rowH-2; radius: 4
+                                        color: window.t.surfaceBackground
+                                        Label { anchors.centerIn: parent; text: qsTr("Video"); color: window.t.textPrimary }
+                                    }
+                                    Repeater {
+                                        model: editor.names.length
+                                        delegate: Item {
+                                            id: track
+                                            required property int index
+                                            readonly property int level: desk.dataModel.gains[index]
+                                            readonly property bool off: desk.dataModel.mutes[index]
+                                            width: desk.side-6; height: desk.rowH
+                                            RowLayout {
+                                                anchors.fill: parent; spacing: 1
+                                                Label {
+                                                    Layout.fillWidth: true; Layout.minimumWidth: 12
+                                                    text: desk.trackName(track.index); elide: Text.ElideRight
+                                                    font.pixelSize: 12; color: window.t.textPrimary
+                                                }
+                                                PlayerButton {
+                                                    symbol: track.off ? "mute" : "sound"; activated: track.off
+                                                    label: track.off ? qsTr("Unmute") : qsTr("Mute")
+                                                    Layout.preferredWidth: 26
+                                                    onClicked: editor.audio(track.index,track.level,!track.off)
+                                                }
+                                                ThemedSlider {
+                                                    id: gain
+                                                    Layout.preferredWidth: desk.side > 220 ? 74 : 52
+                                                    Accessible.name: desk.trackName(track.index)
+                                                    from: 0; to: 200; stepSize: 1; value: track.level
+                                                    onPressedChanged: if (!pressed) editor.audio(track.index,value,track.off)
+                                                    onMoved: if (!pressed) editor.audio(track.index,value,track.off)
+                                                }
+                                                Label { text: Math.round(gain.value)+"%"; font.pixelSize: 11; color: window.t.textSecondary; Layout.preferredWidth: 32 }
+                                            }
+                                        }
+                                    }
+                                }
+                                Flickable {
+                                    id: lanes
+                                    anchors.fill: parent; anchors.leftMargin: desk.side
+                                    clip: true
+                                    contentWidth: width*desk.zoom
+                                    contentHeight: 24 + desk.rows*desk.rowH + 10
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    ScrollBar.horizontal: ScrollBar { policy: desk.zoom > 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                                    ScrollBar.vertical: ScrollBar {}
+                                    Repeater {
+                                        id: ticks
+                                        model: Math.max(2,Math.floor(lanes.contentWidth/92))
+                                        delegate: Label {
+                                            required property int index
+                                            x: index*lanes.contentWidth/ticks.count
+                                            text: gallery.clock(index*desk.dur/ticks.count)
+                                            font.pixelSize: 11; color: window.t.textSecondary
+                                        }
+                                    }
+                                    Image {
+                                        y: 24; height: desk.rowH-2; width: lanes.contentWidth
+                                        source: editor.strip; cache: false
+                                    }
+                                    Repeater {
+                                        model: editor.names.length
+                                        delegate: Rectangle {
+                                            id: waveform
+                                            required property int index
+                                            y: 24 + (index+1)*desk.rowH
+                                            width: lanes.contentWidth; height: desk.rowH-2
+                                            color: index%2 ? "#253f3d" : "#233952"
+                                            radius: 3
+                                            opacity: desk.dataModel.mutes[index] ? 0.4 : 1
+                                            Canvas {
+                                                anchors.fill: parent
+                                                canvasSize: Qt.size(1024,48)
+                                                canvasWindow: Qt.rect(0,0,1024,48)
+                                                property var peaks: editor.waves[waveform.index] || []
+                                                onPeaksChanged: requestPaint()
+                                                onPaint: {
+                                                    const c = getContext("2d")
+                                                    c.reset()
+                                                    c.fillStyle = waveform.index%2 ? "#71debb" : "#83bdff"
+                                                    for(let i=0;i<peaks.length;++i) {
+                                                        const h = Math.max(1,Math.round(peaks[i]*23))
+                                                        c.fillRect(i,24-h,1,2*h)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Repeater {
+                                        model: desk.dataModel.cuts
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            x: modelData.a/desk.dur*lanes.contentWidth
+                                            width: (modelData.b-modelData.a)/desk.dur*lanes.contentWidth
+                                            y: 24+Math.max(0,modelData.target+1)*desk.rowH
+                                            height: (modelData.target===-1 ? desk.rows : 1)*desk.rowH-2
+                                            color: modelData.target === -1 ? "#c474242b" : "#d5101012"
+                                            border.color: "#f08d87"
+                                        }
+                                    }
+                                    Repeater {
+                                        model: desk.dataModel.splits
+                                        delegate: Rectangle {
+                                            required property int modelData
+                                            x: modelData/desk.dur*lanes.contentWidth; y: 18; width: 2; height: desk.rows*desk.rowH+6
+                                            color: "#ffd275"
+                                        }
+                                    }
+                                    Rectangle {
+                                        x: desk.low/desk.dur*lanes.contentWidth; y: 20
+                                        width: (desk.high-desk.low)/desk.dur*lanes.contentWidth
+                                        height: desk.rows*desk.rowH+4
+                                        visible: desk.high>desk.low
+                                        color: "#443a98ff"; border.color: "#62b9ff"
+                                    }
+                                    Rectangle {
+                                        x: player.position/desk.dur*lanes.contentWidth; width: 2; height: desk.rows*desk.rowH+24
+                                        color: window.t.accentColor
+                                    }
+                                    MouseArea {
+                                        width: lanes.contentWidth; height: lanes.contentHeight-10
+                                        preventStealing: true
+                                        function ms(px) { return Math.max(0,Math.min(desk.dur,Math.round(px*desk.dur/width))) }
+                                        onPressed: function(e) { player.pause(); desk.first = desk.last = ms(e.x); gallery.seek(desk.first) }
+                                        onPositionChanged: function(e) { if (pressed) desk.last = ms(e.x) }
+                                        onReleased: function(e) { if (desk.high>desk.low) gallery.seek(desk.last) }
+                                        onDoubleClicked: function(e) {
+                                            const t = ms(e.x)
+                                            desk.first = 0; desk.last = desk.dur
+                                            for (const point of desk.dataModel.splits) {
+                                                if (point<=t) desk.first = point
+                                                else { desk.last = point; break }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                ActionButton { text: qsTr("Gallery"); onClicked: gallery.finishEditing() }
+                                ActionButton { text: qsTr("Open project"); onClicked: gallery.project(false) }
+                                ActionButton { text: qsTr("Save project") + (editor.dirty ? " *" : ""); onClicked: gallery.project(true) }
+                                Item { Layout.fillWidth: true }
+                                Label { text: qsTr("Result") + "   " + gallery.clock(editor.length); color: window.t.textPrimary }
                             }
                         }
                     }

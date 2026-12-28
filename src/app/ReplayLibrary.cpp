@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QCoreApplication>
 #include <QTimer>
+#include "app/MediaTool.hpp"
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -23,17 +24,12 @@ ReplayLibrary::~ReplayLibrary()
     if (m_worker.joinable()) m_worker.join();
 }
 
-static QProcess* mediaTool(QObject* parent, const QString& exe = "ffmpeg.exe")
+bool ReplayLibrary::openEditor(const QString& name, int ms, int tracks)
 {
-    auto* job = new QProcess(parent);
-    job->setProgram(QCoreApplication::applicationDirPath() + "/" + exe);
-#ifdef Q_OS_WIN
-    job->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
-        args->flags |= CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS;
-    });
-#endif
-    job->setStandardErrorFile(QProcess::nullDevice());
-    return job;
+    const auto path = resolve(name);
+    if (path.isEmpty() || !m_editor.open(path, ms, tracks, m_reserve))
+        return reject(tr("Check the selected file and time range."));
+    return true;
 }
 
 void ReplayLibrary::cancelPoster()
