@@ -26,6 +26,7 @@
 namespace dr {
 
 class AudioInput;
+class RecoveringInput;
 class AudioMixer;
 
 struct ReplayEngineConfig {
@@ -142,6 +143,7 @@ public:
     float microphoneLevel() const { return m_micLevel.exchange(0.0f); }
     void setMicrophoneVolume(int percent) { m_microphoneVolume.store(percent, std::memory_order_relaxed); }
     bool setMergeAudio(bool merge);
+    void pollAudioInputs();
     bool microphoneActive() const;
     // Devices opened for this session, even if later disconnected.
     bool talkActive() const { return m_talking.load(std::memory_order_relaxed); }
@@ -177,8 +179,8 @@ private:
     std::unique_ptr<ReplayBuffer> m_micOnlyBuffer;
     std::unique_ptr<AudioEncoder> m_micOnlyEncoder;
     InputFactory m_inputFactory;
-    std::unique_ptr<AudioInput> m_audioCapture;
-    std::unique_ptr<AudioInput> m_microphoneCapture;
+    std::unique_ptr<RecoveringInput> m_audioCapture;
+    std::unique_ptr<RecoveringInput> m_microphoneCapture;
     std::unique_ptr<AudioMixer> m_audioMixer;
     std::thread m_audioThread;
     std::atomic<bool> m_audioStop{false};
@@ -196,6 +198,7 @@ private:
     bool m_gpuActive = false;
     bool m_hasFrame = false;
     bool m_stopRequested = true;
+    int64_t m_forcedKeyPts = -1; // Protected by m_mutex.
     QString m_lastError;
 
     std::mutex m_exportMutex;

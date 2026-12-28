@@ -3,7 +3,7 @@
 #include "audio/VoiceProcessor.hpp"
 #include "audio/MicrophoneGain.hpp"
 
-#include "audio/WasapiLoopback.hpp"
+#include "audio/RecoveringInput.hpp"
 #include "audio/AudioMixer.hpp"
 #include "diagnostics/Logger.hpp"
 #include "replay/SnapshotExporter.hpp"
@@ -129,8 +129,9 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
             m_audioMixer = std::make_unique<AudioMixer>(config.audioSampleRate, config.audioChannels);
             auto startInput = [this, &audioError](bool microphone) {
                 auto& capture = microphone ? m_microphoneCapture : m_audioCapture;
-                capture = m_inputFactory ? m_inputFactory() : std::make_unique<WasapiLoopback>();
-                if (!capture) return;
+                auto input = m_inputFactory ? m_inputFactory() : std::make_unique<WasapiLoopback>();
+                if (!input) return;
+                capture = std::make_unique<RecoveringInput>(std::move(input));
                 AudioCaptureConfig inputConfig;
                 inputConfig.deviceId = microphone ? m_config.microphoneDeviceId : m_config.audioDeviceId;
                 inputConfig.microphone = microphone;
@@ -215,6 +216,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
     {
         std::lock_guard lock(m_mutex);
         m_stopRequested = false;
+        m_forcedKeyPts = -1;
     }
     m_running.store(true, std::memory_order_relaxed);
     m_thread = std::thread(&ReplayEngine::workerLoop, this);
@@ -460,7 +462,16 @@ bool ReplayEngine::setMergeAudio(bool merge)
     m_micOnlyEncoder.reset();
     m_audioBuffer->clear();
     m_micOnlyBuffer->clear();
-    m_buffer->clear();
+    {
+        std::lock_guard lock(m_mutex);
+        // Request a new seek point on the video thread, including during idle
+        // pacing. Do not retain delayed hardware packets from the old timeline.
+        const auto origin = m_videoOriginNs.load(std::memory_order_relaxed);
+        const auto elapsed = origin < 0 ? 0 : m_clock.nsecsElapsed() - origin;
+        m_forcedKeyPts = (elapsed * m_config.fps + 999999999LL) / 1000000000LL;
+        m_buffer->clear(m_forcedKeyPts);
+    }
+    m_cv.notify_one();
     m_audioEncoder = std::move(primary);
     m_micOnlyEncoder = std::move(voice);
     m_audioInfo = m_audioEncoder->streamInfo();
@@ -521,6 +532,21 @@ void ReplayEngine::audioLoop()
     }
 }
 
+void ReplayEngine::pollAudioInputs()
+{
+    if (!m_audioActive.load(std::memory_order_relaxed)) return;
+    const auto now = m_clock.elapsed();
+    if (m_audioCapture && m_audioCapture->poll(now)) {
+        m_audioDeviceName = m_audioCapture->deviceName();
+        DR_LOG_INFO("System audio reconnected without restarting the replay buffer");
+    }
+    if (m_microphoneCapture && m_microphoneCapture->poll(now)) {
+        m_microphoneDeviceName = m_microphoneCapture->deviceName();
+        DR_LOG_INFO("Microphone reconnected without restarting the replay buffer");
+    }
+    if (!microphoneActive()) m_talking.store(false, std::memory_order_relaxed);
+}
+
 bool ReplayEngine::microphoneActive() const
 {
     return m_audioActive.load(std::memory_order_relaxed) && m_microphoneCapture
@@ -547,6 +573,7 @@ void ReplayEngine::workerLoop()
     QString error;
     while (true) {
         bool switchToCpu = false;
+        int64_t forceKeyPts = -1;
         bool fresh = false;
         bool idle = false;
         {
@@ -573,14 +600,15 @@ void ReplayEngine::workerLoop()
                 const auto remaining = origin + target * 1000000000LL / fps + half - m_clock.nsecsElapsed();
                 if (!m_hasFrame && remaining > 0) {
                     m_cv.wait_for(lock, std::chrono::nanoseconds(remaining),
-                                  [this] { return m_stopRequested || m_hasFrame; });
+                                  [this] { return m_stopRequested || m_hasFrame || m_forcedKeyPts >= 0; });
                 }
                 const auto early = origin + earliest * 1000000000LL / fps - half - m_clock.nsecsElapsed();
                 if (!m_stopRequested && early > 0)
                     m_cv.wait_for(lock, std::chrono::nanoseconds(early), [this] { return m_stopRequested; });
-                frameIndex = m_hasFrame ? earliest : target;
+                frameIndex = (m_hasFrame || m_forcedKeyPts >= 0) ? earliest : target;
                 if (m_stopRequested) break;
             }
+            forceKeyPts = std::exchange(m_forcedKeyPts, -1);
             if (m_hasFrame) {
                 fresh = true;
                 nv12 = std::move(m_latestNv12);
@@ -611,6 +639,10 @@ void ReplayEngine::workerLoop()
         const int64_t due = elapsed / 1000000000 * m_config.fps
             + (elapsed % 1000000000) * m_config.fps / 1000000000;
         if (due > frameIndex + 1 || (idle && fresh && due > frameIndex)) frameIndex = due;
+        if (forceKeyPts >= 0) {
+            frameIndex = std::max(frameIndex, forceKeyPts);
+            m_encoder->requestKeyframe();
+        }
         if (fresh) lastFresh = frameIndex;
         m_idle.store(idle && !fresh, std::memory_order_relaxed);
         const auto started = m_clock.nsecsElapsed();

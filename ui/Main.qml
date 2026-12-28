@@ -1246,8 +1246,18 @@ ApplicationWindow {
                 }
                 Item { Layout.fillHeight: true }
                 Label {
-                    text: app.replayActive ? qsTr("●  Recording") : qsTr("●  Buffer inactive")
-                    color: app.replayActive ? t.successColor : t.textSecondary
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    id: recordingStatus
+                    objectName: "recordingStatus"
+                    property string warning: app.audioWarning
+                    text: warning || (app.replayActive ? qsTr("●  Recording") : qsTr("●  Buffer inactive"))
+                    color: warning ? t.errorColor : app.replayActive ? t.successColor : t.textSecondary
+                    HoverHandler { enabled: !!recordingStatus.warning; cursorShape: Qt.PointingHandCursor }
+                    TapHandler {
+                        enabled: !!recordingStatus.warning
+                        onTapped: window.requestPage("Audio/System")
+                    }
                     font.pixelSize: 12
                 }
                 ActionButton {
@@ -3140,6 +3150,13 @@ ApplicationWindow {
                         }
                     }
 
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !!recordingStatus.warning
+                        text: recordingStatus.warning + " " + qsTr("Reconnect the device. If it was unavailable at startup, save your replay and restart the buffer.")
+                        color: t.errorColor
+                        wrapMode: Text.Wrap
+                    }
                     ActionButton {
                         text: qsTr("Apply")
                         prominent: true
@@ -3443,6 +3460,8 @@ ApplicationWindow {
 
     Window {
         id: saveNotification
+        objectName: "saveNotification"
+        property bool audioNotice: false
         transientParent: null
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
         color: "transparent"
@@ -3453,8 +3472,9 @@ ApplicationWindow {
         property string message: ""
         property bool success: true
 
-        function showResult(text, ok) {
+        function showResult(text, ok, audio = false) {
             if (!app.notificationsVisualEnabled && ok) return
+            audioNotice = audio
             message = text
             success = ok
             const targetScreen = app.recordingScreen()
@@ -3483,6 +3503,16 @@ ApplicationWindow {
             id: noticeTimer
             interval: Math.max(500, app.notificationDurationMs)
             onTriggered: saveNotification.visible = false
+        }
+    }
+
+    Connections {
+        target: recordingStatus
+        function onWarningChanged() {
+            if (recordingStatus.warning && app.notificationsVisualEnabled)
+                saveNotification.showResult(recordingStatus.warning, false, true)
+            else if (saveNotification.audioNotice)
+                saveNotification.visible = false
         }
     }
 

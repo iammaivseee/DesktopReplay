@@ -77,14 +77,19 @@ void ReplayBuffer::push(const AVPacket& packet, int64_t captureTimeNs, uint64_t 
         stored->memoryBytes += p->side_data[i].size + sizeof(AVPacketSideData);
 
     std::lock_guard lock(m_mutex);
+    if (m_firstKeyPts) {
+        if (!stored->keyframe || p->pts < *m_firstKeyPts) return;
+        m_firstKeyPts.reset();
+    }
     m_packets.push_back(std::move(stored));
     m_memoryBytes += m_packets.back()->memoryBytes;
     m_keyframes += m_packets.back()->keyframe;
 }
 
-void ReplayBuffer::clear()
+void ReplayBuffer::clear(std::optional<int64_t> firstKeyPts)
 {
     std::lock_guard lock(m_mutex);
+    m_firstKeyPts = firstKeyPts;
     m_packets.clear();
     m_memoryBytes = 0;
     m_keyframes = 0;

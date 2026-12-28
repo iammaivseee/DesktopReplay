@@ -48,6 +48,8 @@ int main(int argc, char** argv)
 {
     QApplication qt(argc, argv);
 #ifdef DR_HAS_ENCODING
+    if (qt.arguments().contains("--early-save")) return fixture::earlySave();
+    if (qt.arguments().contains("--audio-recovery")) return fixture::recordingRecovery();
     if (qt.arguments().contains("--audio-modes")) return fixture::recordingModes();
     if (qt.arguments().contains("--bench-audio")) return fixture::benchmarkMixer();
     if (qt.arguments().contains("--montage")) return fixture::montage(qt.arguments().contains("--stress"));
@@ -112,6 +114,36 @@ int main(int argc, char** argv)
         qt.processEvents();
         return view && view->grabWindow().save(QDir(previews).filePath(name + ".png"));
     };
+    auto* status = window->findChild<QQuickItem*>("recordingStatus");
+    auto* notice = window->findChild<QObject*>("saveNotification");
+    CHECK_UI(status && notice && app.audioWarning().isEmpty());
+    const auto warning = QCoreApplication::translate("dr::Application",
+        "Microphone unavailable. Check Audio settings.");
+    CHECK_UI(status->setProperty("warning",warning));
+    qt.processEvents();
+    CHECK_UI(status->property("text").toString()==warning && notice->property("visible").toBool());
+    CHECK_UI(notice->property("message").toString()==warning);
+    auto* shell = qobject_cast<QQuickWindow*>(window);
+    CHECK_UI(shell);
+    const auto hit = status->mapToScene(QPointF(status->width()/2,status->height()/2));
+    for (auto type : {QEvent::MouseButtonPress,QEvent::MouseButtonRelease}) {
+        QMouseEvent clickStatus(type,hit,hit,shell->mapToGlobal(hit.toPoint()),Qt::LeftButton,
+            type==QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(shell,&clickStatus);
+    }
+    qt.processEvents();
+    CHECK_UI(window->property("currentPage").toString()=="Audio/System");
+    CHECK_UI(preview("audio-warning"));
+    CHECK_UI(window->setProperty("currentPage","Overview"));
+    notice->setProperty("visible", false);
+    CHECK_UI(status->setProperty("warning",warning));
+    qt.processEvents();
+    CHECK_UI(!notice->property("visible").toBool());
+    CHECK_UI(status->setProperty("warning",QString()));
+    CHECK_UI(status->setProperty("warning",warning));
+    CHECK_UI(notice->property("visible").toBool());
+    CHECK_UI(status->setProperty("warning",QString()));
+    CHECK_UI(!notice->property("visible").toBool());
     auto* progressBar = window->findChild<QObject*>("downloadBar");
     auto* fill = window->findChild<QQuickItem*>("downloadFill");
     CHECK_UI(progressBar && fill);

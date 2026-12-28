@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 1.5.0
+    VERSION 1.5.1
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -420,9 +420,11 @@ if(DESKTOPREPLAY_BUILD_TESTS)
     endif()
     qt_add_resources(dr_video_ui_test "video_ui" PREFIX "/" FILES ui/Main.qml logo.png)
     if(TARGET dr_encode)
+        add_test(NAME Recording.EarlySave COMMAND dr_video_ui_test --early-save)
+        add_test(NAME Recording.RecoverDevices COMMAND dr_video_ui_test --audio-recovery)
         add_test(NAME Recording.SwitchMergeWhileCapturing COMMAND dr_video_ui_test --audio-modes)
         add_test(NAME Editor.TracksAndSplices COMMAND dr_video_ui_test --montage)
-        set_tests_properties(Editor.TracksAndSplices Recording.SwitchMergeWhileCapturing PROPERTIES TIMEOUT 90
+        set_tests_properties(Editor.TracksAndSplices Recording.EarlySave Recording.RecoverDevices Recording.SwitchMergeWhileCapturing PROPERTIES TIMEOUT 90
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORM_PLUGIN_PATH=${_dr_qt_bin_dir}/../plugins/platforms")
     endif()
     add_test(NAME VideoSettings.SavesAndDiscardsProfiles COMMAND dr_video_ui_test)

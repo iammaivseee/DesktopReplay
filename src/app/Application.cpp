@@ -65,6 +65,10 @@ Application::Application(SettingsManager settings, QObject* parent)
             if (m_recordingError.isEmpty()) m_recordingError = m_capture.lastError();
             stopRecording();
         }
+        if (m_replay) {
+            m_replay->pollAudioInputs();
+            updateAudioWarning();
+        }
         if (m_replay && m_sampleTime.isValid() && m_sampleTime.elapsed() >= 1900) {
             if (m_settings.settings().audio.processMode && m_settings.settings().audio.systemAudioEnabled
                 && (!m_replay->audioActive() || processFile(m_audioTarget.pid).compare(m_audioTarget.path, Qt::CaseInsensitive))) {
@@ -147,6 +151,12 @@ bool Application::initialize()
         }
         m_audioOutputNames.append(label);
         m_audioOutputIds.append(device.id);
+    }
+    const auto& output = settings.audio;
+    if (!output.followDefaultDevice && !output.outputDeviceId.isEmpty()
+        && !m_audioOutputIds.contains(output.outputDeviceId)) {
+        m_audioOutputNames.append(tr("Unavailable saved output"));
+        m_audioOutputIds.append(output.outputDeviceId);
     }
     DR_LOG_INFO("Audio output devices: {} available", audioOutputs.size());
 #endif
@@ -279,6 +289,7 @@ void Application::stopRecording()
 #ifdef DR_HAS_ENCODING
     delete m_replay;
     m_replay = nullptr;
+    updateAudioWarning();
 #endif
     m_pipeline = {};
 }
@@ -537,6 +548,22 @@ float Application::microphoneLevel() const
     return m_replay ? m_replay->microphoneLevel() : 0.0f;
 #else
     return 0.0f;
+#endif
+}
+
+void Application::updateAudioWarning()
+{
+#ifdef DR_HAS_ENCODING
+    // An idle microphone, a closed talk key and 0% gain are all valid audio.
+    const bool mic = m_replay && microphoneEnabled() && !microphoneActive();
+    const bool system = m_replay && systemAudioEnabled() && !audioActive();
+    QString warning;
+    if (mic && system) warning = tr("No microphone or system audio. Check Audio settings.");
+    else if (mic) warning = tr("Microphone unavailable. Check Audio settings.");
+    else if (system) warning = tr("System audio unavailable. Check Audio settings.");
+    if (warning == m_audioWarning) return;
+    m_audioWarning = warning;
+    emit audioWarningChanged();
 #endif
 }
 

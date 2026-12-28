@@ -27,6 +27,10 @@ public:
     }
     void send(const QByteArray& bytes) { data += bytes; emit readyRead(); }
     void finish() { setFinished(true); emit finished(); }
+    void disconnectHost() {
+        setError(RemoteHostClosedError, "connection closed");
+        finish();
+    }
     void abort() override {
         if (isFinished()) return;
         setError(OperationCanceledError, "aborted");
@@ -139,6 +143,29 @@ TEST_F(UpdateTest, ReportsProgressAllowsCancelAndVerifiesWithoutInstalling)
     QCoreApplication::processEvents();
     EXPECT_EQ(updater.state(), "ready");
     updater.check();
+    EXPECT_EQ(network.requests, 3);
+}
+
+TEST_F(UpdateTest, InterruptedInstallerRetriesFromZeroWithoutRepeatingNotice)
+{
+    int notices = 0;
+    QObject::connect(&updater, &dr::UpdateChecker::updateAvailable, [&]{ ++notices; });
+    check(release("1.5.1", hash()));
+    updater.download();
+    network.last->send("xy");
+    EXPECT_EQ(updater.received(), 2);
+    network.last->disconnectHost();
+    EXPECT_EQ(updater.state(), "downloadFailed");
+    EXPECT_EQ(updater.received(), 0);
+    EXPECT_TRUE(updater.canDownload());
+    updater.download();
+    EXPECT_EQ(updater.state(), "downloading");
+    network.last->send("test");
+    network.last->finish();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(updater.state(), "ready");
+    EXPECT_EQ(updater.received(), 4);
+    EXPECT_EQ(notices, 1);
     EXPECT_EQ(network.requests, 3);
 }
 

@@ -129,6 +129,23 @@ TEST(ReplayBuffer, KeepsAtLeastOneGop)
     EXPECT_EQ(stats.evictedPackets, 0u);
 }
 
+TEST(ReplayBuffer, TrackChangeWaitsForFreshKeyframeAndKeepsFrozenSnapshot)
+{
+    ReplayBuffer buffer;
+    pushFrames(buffer, 0, 10, 5);
+    const auto frozen = buffer.snapshotLastSeconds(2);
+    buffer.clear(12);
+    pushFrames(buffer, 10, 5, 5); // delayed keyframe at 10, then dependent frames
+    EXPECT_EQ(buffer.stats().packetCount, 0u);
+    EXPECT_TRUE(buffer.snapshotLastSeconds(2).empty());
+    pushFrames(buffer, 15, 2, 5);
+    EXPECT_EQ(buffer.stats().firstPts, 15);
+    EXPECT_EQ(buffer.stats().packetCount, 2u);
+    ASSERT_EQ(frozen.size(), 10u);
+    EXPECT_EQ(frozen.front()->packet->pts, 0);
+    EXPECT_EQ(frozen.back()->packet->pts, 9);
+}
+
 TEST(ReplayBuffer, SnapshotStartsAtKeyframeCoveringRequest)
 {
     ReplayBuffer buffer;

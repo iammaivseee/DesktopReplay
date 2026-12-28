@@ -4,6 +4,9 @@
 #include "replay/ReplaySelection.hpp"
 #include "TestAudio.hpp"
 #include <QTemporaryDir>
+#include <QFile>
+#include <QDir>
+#include <limits>
 #include <QThread>
 
 namespace fixture {
@@ -14,6 +17,12 @@ struct ToneInput final : dr::AudioInput {
                dr::AudioDataCallback callback, QString*) override
     {
         ++starts;
+        if (starts == 1) firstId = config.deviceId;
+        if (firstId != config.deviceId) return false;
+        if (starts == 2 && failFirstRetry) {
+            QThread::msleep(120); // A slow driver must not block the recorder.
+            return false;
+        }
         now = std::move(clock);
         send = std::move(callback);
         for (int i=0; i<480; ++i)
@@ -24,11 +33,167 @@ struct ToneInput final : dr::AudioInput {
     void stop() override { send = {}; }
     bool isRunning() const override { return bool(send); }
     QString deviceName() const override { return "Synthetic"; }
+    bool failFirstRetry = false;
+    QString firstId;
     int starts = 0;
     float samples[960]{};
     dr::AudioDataCallback send;
     std::function<int64_t()> now;
 };
+
+// A long GOP and an unchanged image reproduce a save between keyframes.
+inline int earlySave()
+{
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) return 1;
+    std::vector<ToneInput*> inputs;
+    dr::ReplayEngine engine([&]{
+        auto input = std::make_unique<ToneInput>();
+        inputs.push_back(input.get());
+        return input;
+    });
+    dr::ReplayEngineConfig cfg;
+    cfg.size = QSize(320,180);
+    cfg.gopSeconds = 5;
+    const bool idle = qEnvironmentVariableIsSet("DR_EARLY_SAVE_IDLE");
+    cfg.preferredEncoder = qEnvironmentVariable("DR_EARLY_SAVE_ENCODER", "libx264");
+    cfg.systemAudioEnabled = cfg.microphoneEnabled = true;
+    cfg.mergeAudio = true;
+    QString error;
+    if (!engine.start(cfg,&error) || inputs.size()!=2) return 2;
+    QImage frame(cfg.size,QImage::Format_ARGB32);
+    frame.fill(Qt::blue);
+    std::printf("encoder=%s idle=%d\n",qPrintable(engine.encoderName()),int(idle));
+    if (engine.encoderName()!=cfg.preferredEncoder) return 12;
+    QElapsedTimer clock;
+    clock.start();
+    dr::ReplayExportJob frozen;
+    for (int i=0; i<270; ++i) {
+        if (i==100 && !engine.setMergeAudio(false)) return 3;
+        if (i==180) {
+            if (!engine.createSnapshotWithAudio(5,&frozen.packets,&frozen.streamInfo,
+                    &frozen.audioPackets,&frozen.audioInfo,&frozen.audioStartPts,&error,&frozen.micPackets)) {
+                std::fprintf(stderr,"800 ms after switching: %s\n",qPrintable(error));
+                return 4;
+            }
+            std::printf("800 ms after switching: %.3fs video, %zu system + %zu microphone packets\n",
+                        dr::frozenReplayDuration(frozen),frozen.audioPackets.size(),frozen.micPackets.size());
+            if (frozen.audioPackets.empty() || frozen.micPackets.empty() ||
+                dr::frozenReplayDuration(frozen)>1.0) return 5;
+            // Lose the mic after opening the duration menu. The frozen selection
+            // must keep its own microphone data and endpoint.
+            inputs[1]->stop();
+            engine.pollAudioInputs();
+        }
+        if (!i || (!idle && !(i%3))) engine.submitFrame(frame);
+        for (auto* input : inputs) if (input->isRunning()) input->tick();
+        const auto left = (i+1)*10-clock.elapsed();
+        if (left>0) QThread::msleep(static_cast<unsigned long>(left));
+    }
+    engine.stop();
+
+    auto job = dr::selectFrozenReplay(frozen,1,dr::ReplayAudioChoice::Both);
+    job.outputDirectory = tmp.path();
+    job.fileNameBase = "Replay_test";
+    job.extension = job.formatName = "mp4";
+    QFile existing(tmp.filePath("Replay_test.mp4"));
+    if (!existing.open(QIODevice::WriteOnly) || existing.write("original")!=8) return 6;
+    existing.close();
+    QStringList files;
+    int failures = 0;
+    dr::ReplayExporter exporter;
+    QObject::connect(&exporter,&dr::ReplayExporter::exportFinished,
+        [&](quint64, bool ok, const QString&, const QString& file, double, double) {
+            if (ok) files.append(file);
+            else ++failures;
+        });
+    if (!exporter.enqueue(job) || !exporter.enqueue(job)) return 7;
+    job.reservedBytes = std::numeric_limits<quint64>::max();
+    if (!exporter.enqueue(job)) return 8;
+    exporter.shutdown();
+    if (files.size()!=2 || files[0]==files[1] || failures!=1 ||
+        !QDir(tmp.path()).entryList({"*.part"},QDir::Files).isEmpty()) return 9;
+    if (!existing.open(QIODevice::ReadOnly) || existing.readAll()!="original") return 10;
+    for (const auto& file : files) {
+        QProcess video;
+        video.start(QCoreApplication::applicationDirPath()+"/ffmpeg.exe",
+            {"-v","error","-xerror","-nostdin","-i",file,"-map","0:v:0","-f","null","-"});
+        if (!video.waitForFinished(10000) || video.exitCode()!=0) return 13;
+        const auto sys = decode(file,0,150), mic = decode(file,1,150);
+        if (level(sys,600)<0.025 || level(mic,1000)<0.025 ||
+            level(sys,1000)>0.001 || level(mic,600)>0.001) return 11;
+    }
+    return 0;
+}
+
+inline int recordingRecovery()
+{
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) return 1;
+    for (bool merge : {true, false}) {
+        std::vector<ToneInput*> inputs;
+        dr::ReplayEngine engine([&]{
+            auto input = std::make_unique<ToneInput>();
+            inputs.push_back(input.get());
+            return input;
+        });
+        dr::ReplayEngineConfig cfg;
+        cfg.size = QSize(320,180);
+        cfg.gopSeconds = 1;
+        cfg.bufferSeconds = 20;
+        cfg.preferredEncoder = "libx264";
+        cfg.systemAudioEnabled = cfg.microphoneEnabled = true;
+        cfg.microphoneDeviceId = "pinned-microphone";
+        cfg.audioDeviceId = "pinned-output";
+        cfg.mergeAudio = merge;
+        cfg.microphoneVolume = 200;
+        QString error;
+        if (!engine.start(cfg,&error) || inputs.size() != 2) return 2;
+        const int lost = merge ? 1 : 0;
+        inputs[lost]->failFirstRetry = true;
+        QImage frame(cfg.size,QImage::Format_ARGB32);
+        QElapsedTimer clock;
+        clock.start();
+        qint64 slowestUs = 0, recovered = 0;
+        for (int i=0; i<1000; ++i) {
+            if (i==100) inputs[lost]->stop();
+            if (!(i%50)) {
+                QElapsedTimer poll;
+                poll.start();
+                engine.pollAudioInputs();
+                slowestUs = std::max<qint64>(slowestUs,poll.nsecsElapsed()/1000);
+            }
+            if (!(i%3)) {
+                frame.fill(QColor::fromRgb(i%255,50,100));
+                engine.submitFrame(frame);
+            }
+            if (i==150 && engine.setMergeAudio(!merge)) return 3;
+            if (engine.audioActive()) inputs[0]->tick();
+            if (engine.microphoneActive()) inputs[1]->tick();
+            if (i>100 && !recovered && engine.audioActive() && engine.microphoneActive())
+                recovered = clock.elapsed();
+            const auto left = (i+1)*10-clock.elapsed();
+            if (left>0) QThread::msleep(static_cast<unsigned long>(left));
+        }
+        std::printf("merge=%d restored=%lldms longest poll=%lldus\n",int(merge),recovered,slowestUs);
+        if (!recovered || recovered<7000 || slowestUs>=100000 ||
+            inputs[lost]->starts!=3 || inputs[1-lost]->starts!=1 || engine.encoderRestarts()) return 4;
+        const auto path = tmp.filePath(merge ? "merged.mp4" : "separate.mp4");
+        if (!engine.saveSnapshot(20,path,&error)) return 5;
+        engine.stop();
+        for (int ms : {400, 4000, 9000}) {
+            const auto main = decode(path,0,ms);
+            const auto mic = merge ? main : decode(path,1,ms);
+            const double desktop = level(main,600), voice = level(mic,1000);
+            std::printf("at=%dms system=%.4f mic=%.4f\n",ms,desktop,voice);
+            if (desktop<0 || voice<0) return 6;
+            if (ms==4000 && lost==0 ? desktop>0.001 : desktop<0.025) return 7;
+            if (ms==4000 && lost==1 ? voice>0.001 : voice<0.05) return 8;
+            if (!merge && (level(main,1000)>0.001 || level(mic,600)>0.001)) return 9;
+        }
+    }
+    return 0;
+}
 
 inline int recordingModes()
 {

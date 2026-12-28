@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <vector>
 
@@ -52,7 +53,8 @@ public:
     explicit ReplayBuffer(int timeBaseNum = 1, int timeBaseDen = 30, bool gopAligned = true);
 
     void push(const AVPacket& packet, int64_t captureTimeNs, uint64_t sessionId);
-    void clear();
+    // After a live track change, ignore delayed packets from the previous GOP.
+    void clear(std::optional<int64_t> firstKeyPts = std::nullopt);
 
     // Drops the oldest complete GOPs until both limits are satisfied. For a
     // non-GOP-aligned buffer it drops individual packets.
@@ -78,6 +80,7 @@ private:
     mutable std::mutex m_mutex;
     std::deque<ReplayPacketPtr> m_packets;
     size_t m_memoryBytes = 0;
+    std::optional<int64_t> m_firstKeyPts;
     size_t m_keyframes = 0;
     uint64_t m_evicted = 0;
     int m_timeBaseNum = 1;

@@ -64,6 +64,7 @@ public:
     bool encodeFrame(const uint8_t* bgra, int stride, int64_t pts, QString* error);
     bool encodeNv12(const QByteArray& pixels, int64_t pts, QString* error);
     bool repeatFrame(int64_t pts, QString* error);
+    void requestKeyframe() { m_nextKeyPts = 0; }
     bool encodeTexture(const std::shared_ptr<ID3D11Texture2D>& texture, int64_t pts, QString* error);
     bool finish(QString* error);
 

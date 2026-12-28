@@ -63,6 +63,7 @@ class Application : public QObject {
     Q_PROPERTY(int replayPendingExports READ replayPendingExports NOTIFY replayStatsChanged)
     Q_PROPERTY(bool noiseSuppression READ noiseSuppression NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool echoCancellation READ echoCancellation NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString audioWarning READ audioWarning NOTIFY audioWarningChanged)
     Q_PROPERTY(bool microphoneActive READ microphoneActive NOTIFY replayStatsChanged)
     Q_PROPERTY(float microphoneLevel READ microphoneLevel NOTIFY replayStatsChanged)
     Q_PROPERTY(QString microphoneDevice READ microphoneDevice NOTIFY replayStatsChanged)
@@ -177,6 +178,7 @@ public:
     int replayPendingExports() const;
     float microphoneLevel() const;
     bool microphoneActive() const;
+    QString audioWarning() const { return m_audioWarning; }
     QString microphoneDevice() const;
     QStringList audioInputNames() const { return m_audioInputNames; }
     int audioInputIndex() const;
@@ -277,6 +279,7 @@ signals:
     void videoSettingsChanged();
     void videoCheckChanged();
     void audioSettingsChanged();
+    void audioWarningChanged();
     void hotkeySettingsChanged();
     // Emitted for every save attempt so the shell can show a toast even when
     // the save fails before any file is created.
@@ -314,6 +317,8 @@ private:
     CaptureManager m_capture;
     ReplayEngine* m_replay = nullptr;
     QString m_recordingError;
+    QString m_audioWarning;
+    void updateAudioWarning();
     ReplayExporter* m_exporter = nullptr;
     GlobalHotkey* m_hotkeys = nullptr;
     ReplayFramePipeline m_pipeline;

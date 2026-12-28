@@ -2,6 +2,7 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Reconnect the device. If it was unavailable at startup, save your replay and restart the buffer.</source><translation>Подключите устройство снова. Если оно было недоступно при запуске, сохраните повтор и перезапустите буфер.</translation></message>
         <message><source>Manage this source in Video → Games and applications.</source><translation>Источник настраивается в разделе «Видео → Игры и приложения».</translation></message>
         <message><source>Back 15 seconds</source><translation>Назад на 15 секунд</translation></message>
         <message><source>Forward 15 seconds</source><translation>Вперёд на 15 секунд</translation></message>
@@ -981,6 +982,10 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Unavailable saved output</source><translation>Сохранённое устройство вывода недоступно</translation></message>
+        <message><source>No microphone or system audio. Check Audio settings.</source><translation>Нет звука с микрофона и компьютера. Проверьте раздел «Звук».</translation></message>
+        <message><source>Microphone unavailable. Check Audio settings.</source><translation>Микрофон недоступен. Проверьте раздел «Звук».</translation></message>
+        <message><source>System audio unavailable. Check Audio settings.</source><translation>Системный звук недоступен. Проверьте раздел «Звук».</translation></message>
         <message><source>Choose a recording folder</source><translation>Выберите папку для записей</translation></message>
         <message><source>Application audio ended. Select the source again.</source><translation>Звук приложения недоступен. Выберите источник заново.</translation></message>
         <message><source>Select the window again in Games. Desktop capture remains off.</source><translation>Выберите окно заново в разделе «Игры». Захват рабочего стола отключён.</translation></message>

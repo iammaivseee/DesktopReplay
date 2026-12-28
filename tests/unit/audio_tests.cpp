@@ -1,5 +1,6 @@
 #include "encode/AudioEncoder.hpp"
 #include "audio/AudioMixer.hpp"
+#include "audio/RecoveringInput.hpp"
 #include "audio/MicrophoneGain.hpp"
 #include "audio/VoiceProcessor.hpp"
 #include "replay/ReplayDiskSpace.hpp"
@@ -17,6 +18,66 @@ extern "C" {
 }
 
 #include <vector>
+
+namespace {
+struct RecoveryEndpoint final : dr::AudioInput {
+    bool start(const dr::AudioCaptureConfig& config, std::function<int64_t()>,
+               dr::AudioDataCallback, QString*) override
+    {
+        if (++starts > 1) {
+            retryId = config.deviceId;
+            retryStarted.set_value();
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        running = true;
+        return true;
+    }
+    void stop() override { running = false; }
+    bool isRunning() const override { return running; }
+    QString deviceName() const override { return {}; }
+
+    std::promise<void> retryStarted;
+    QString retryId;
+    std::atomic<int> starts{0};
+    std::atomic<bool> running{false};
+};
+} // namespace
+
+TEST(AudioRecoveryTest, NeverReopensProcessCaptureByStalePid)
+{
+    auto endpoint = std::make_unique<RecoveryEndpoint>();
+    auto* raw = endpoint.get();
+    dr::RecoveringInput input(std::move(endpoint));
+    dr::AudioCaptureConfig config;
+    config.processId = 1234;
+    ASSERT_TRUE(input.start(config, {}, {}, nullptr));
+    raw->stop();
+    for (int ms : {0, 2000, 60000}) EXPECT_FALSE(input.poll(ms));
+    input.stop();
+    EXPECT_EQ(raw->starts, 1);
+}
+
+TEST(AudioRecoveryTest, ShutdownWaitsForOutstandingDefaultDeviceOpen)
+{
+    auto endpoint = std::make_unique<RecoveryEndpoint>();
+    auto* raw = endpoint.get();
+    auto retry = raw->retryStarted.get_future();
+    dr::RecoveringInput input(std::move(endpoint));
+    ASSERT_TRUE(input.start({}, {}, {}, nullptr));
+    EXPECT_TRUE(input.isRunning());
+    raw->stop();
+    EXPECT_FALSE(input.poll(0));
+    EXPECT_FALSE(input.poll(1999));
+    EXPECT_EQ(raw->starts, 1);
+    EXPECT_FALSE(input.poll(2000));
+    ASSERT_EQ(retry.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_FALSE(input.isRunning());
+    input.stop();
+    EXPECT_FALSE(input.isRunning());
+    EXPECT_FALSE(raw->running);
+    EXPECT_TRUE(raw->retryId.isEmpty());
+    EXPECT_EQ(raw->starts, 2);
+}
 
 TEST(ReplayDiskSpaceTest, CountsAllTracksAndChecksAvailableSpace)
 {
