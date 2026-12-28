@@ -3,6 +3,7 @@
 #include "encode/AudioEncoder.hpp"
 #include "settings/PerformanceProfile.hpp"
 #include "replay/GpuLoad.hpp"
+#include "replay/MemoryBudget.hpp"
 #include "encode/VideoEncoder.hpp"
 #include "replay/ReplayBuffer.hpp"
 
@@ -86,13 +87,23 @@ public:
     // encoding can never grow memory without bound.
     void submitFrame(const QImage& frame);
     bool gpuCandidate() const;
-    int captureFps() const { return backlogged() ? std::max(1, m_config.fps / 2) : m_config.fps; }
+    int captureFps() const {
+        return LoadHysteresis::fps(m_config.fps, m_gpuLoad.level(),
+            m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed));
+    }
     void reportCapturePressure(bool busy);
     void failCapture(const QString& reason);
     uint64_t encoderRestarts() const { return m_encoderRestarts.load(std::memory_order_relaxed); }
+    double totalGpuLoad() const { return m_gpuLoad.total(); }
     double externalGpuLoad() const { return m_gpuLoad.percent(); }
     void monitorAdapter(LUID adapter);
-    bool backlogged() const { return m_gpuLoad.limited() || m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed); }
+    bool idle() const { return m_idle.load(std::memory_order_relaxed); }
+    uint64_t supersededFrames() const { return m_superseded.load(std::memory_order_relaxed); }
+    uint64_t busyFrames() const { return m_busyFrames.load(std::memory_order_relaxed); }
+    uint64_t encodedFrames() const { return m_encodedFrames.load(std::memory_order_relaxed); }
+    void setBufferLimits(double seconds, size_t bytes);
+    void updateAvailableMemory(size_t availableMiB, size_t totalMiB);
+    size_t effectiveLimit() const { return m_limitBytes.load(); }
     bool acceptsNv12() const;
     void submitNv12(QByteArray pixels);
     bool submitGpuFrame(ID3D11Device* device, std::shared_ptr<ID3D11Texture2D> texture, QString* error);
@@ -136,6 +147,12 @@ private:
     void audioLoop();
 
     ReplayEngineConfig m_config;
+    // Configured limit and pressure policy are owned by the application thread.
+    // Packet callbacks only read the effective limits.
+    std::atomic<double> m_duration{0};
+    std::atomic<size_t> m_limitBytes{0};
+    MemoryBudget m_budget;
+    std::atomic<uint64_t> m_busyFrames{0}, m_encodedFrames{0}, m_superseded{0};
     QElapsedTimer m_clock;
     GpuLoad m_gpuLoad;
 

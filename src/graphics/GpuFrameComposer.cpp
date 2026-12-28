@@ -70,14 +70,25 @@ std::shared_ptr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& f
     if (scale && !m_input.texture && FAILED(hr = init(m_input, sourceSize, false))) return fail(hr);
     // Each slot can have a different old pointer. Never reuse pixels from a
     // previous desktop generation or from a surface still leased elsewhere.
-    if (!scale && output->generation == m_generation && !frame.hasNewImage) {
-        const auto r = output->cursorRect.intersected(QRect(QPoint(), sourceSize));
-        if (!r.isEmpty()) {
+    const QRect bounds(QPoint(), sourceSize);
+    const auto damage = frame.changedArea;
+    const bool partial = frame.hasNewImage && output->generation != 0
+        && output->generation + 1 == m_generation && !damage.isEmpty() && bounds.contains(damage)
+        && qint64(damage.width()) * damage.height() <= qint64(sourceDesc.Width) * sourceDesc.Height / 4;
+    if (!scale && (partial || (output->generation == m_generation && !frame.hasNewImage))) {
+        const auto restore = [&](const QRect& r) {
+            if (r.isEmpty()) return;
             D3D11_BOX box{UINT(r.x()), UINT(r.y()), 0, UINT(r.x()+r.width()), UINT(r.y()+r.height()), 1};
             frame.deviceContext->CopySubresourceRegion(output->texture.Get(), 0, box.left, box.top, 0,
                                                        frame.texture.Get(), 0, &box);
             ++m_regionCopies;
+        };
+        if (partial) {
+            restore(damage);
+            ++m_partialFrames;
         }
+        const auto oldCursor = output->cursorRect.intersected(bounds);
+        if (!partial || !damage.contains(oldCursor)) restore(oldCursor);
     } else {
         frame.deviceContext->CopyResource(scale ? m_input.texture.Get() : output->texture.Get(), frame.texture.Get());
     }

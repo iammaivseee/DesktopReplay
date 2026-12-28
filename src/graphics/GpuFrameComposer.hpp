@@ -10,11 +10,12 @@ namespace dr {
 class GpuFrameComposer {
 public:
     void invalidateBackground() { ++m_generation; }
+    uint64_t partialFrames() const { return m_partialFrames; }
     uint64_t regionCopies() const { return m_regionCopies; }
     std::shared_ptr<ID3D11Texture2D> compose(const CaptureFrame& frame, const QSize& size,
                                                     bool cursor, bool* busy, QString* error);
 private:
-    uint64_t m_generation = 1, m_regionCopies = 0;
+    uint64_t m_generation = 1, m_regionCopies = 0, m_partialFrames = 0;
     struct Surface {
         uint64_t generation = 0;
         QRect cursorRect;

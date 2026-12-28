@@ -165,10 +165,31 @@ CaptureStatus DxgiCapture::acquire(int timeoutMs, CaptureFrame& frame, QString* 
     frame.captureTimeNs = monotonicNowNs();
     frame.accumulatedFrames = frameInfo.AccumulatedFrames;
     frame.hasNewImage = m_firstFrame || frameInfo.LastPresentTime.QuadPart != 0;
+    const bool continuous = !m_firstFrame;
     m_firstFrame = false;
 
-    if (includeRects) readMetadata(frameInfo, frame);
     readCursor(frameInfo, frame);
+    if (includeRects) readMetadata(frameInfo, frame);
+    else if (continuous && frame.hasNewImage && frame.cursorVisible && frameInfo.TotalMetadataBufferSize
+             && frameInfo.TotalMetadataBufferSize <= sizeof(RECT) * 16) {
+        // Only the cursor composition pass needs a writable copy. Bound the
+        // cost on busy desktops and avoid allocating metadata lists per frame.
+        RECT dirty[16]{};
+        DXGI_OUTDUPL_MOVE_RECT moves[16]{};
+        UINT dirtyBytes = 0, moveBytes = 0;
+        if (SUCCEEDED(m_duplication->GetFrameDirtyRects(sizeof(dirty), dirty, &dirtyBytes))
+            && SUCCEEDED(m_duplication->GetFrameMoveRects(sizeof(moves), moves, &moveBytes))
+            && dirtyBytes + moveBytes == frameInfo.TotalMetadataBufferSize) {
+            const auto area = [](const RECT& r) {
+                return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+            };
+            for (UINT i = 0; i < dirtyBytes / sizeof(RECT); ++i)
+                frame.changedArea |= area(dirty[i]);
+            // Copy destinations from the final desktop, including overlapping moves.
+            for (UINT i = 0; i < moveBytes / sizeof(moves[0]); ++i)
+                frame.changedArea |= area(moves[i].DestinationRect);
+        }
+    }
 
     return CaptureStatus::Frame;
 }

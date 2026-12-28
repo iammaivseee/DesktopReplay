@@ -221,6 +221,10 @@ void CaptureManager::run(QString monitorId, std::unique_ptr<DxgiCapture> capture
 
         if (status == CaptureStatus::Timeout) {
             ++stats.timeouts;
+            // Some drivers serialize AcquireNextFrame with the encoder's
+            // immediate context. Yield a small window between blocking calls
+            // so an idle frame or keyframe cannot starve on the same device.
+            if (fps > 0) pacer.waitUntil(std::chrono::steady_clock::now() + std::chrono::milliseconds(1));
         } else if (status == CaptureStatus::Frame) {
             ++stats.frames;
             ++framesSincePublish;

@@ -1,6 +1,7 @@
+param([string]$BuildDir = 'out\build\release')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'out\build\release'
+$build = Join-Path $root $BuildDir
 $stage = Join-Path $root ('out\installer-stage-' + [guid]::NewGuid().ToString('N'))
 $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
 if (!(Test-Path $iscc)) { throw 'Inno Setup 6 was not found.' }

@@ -1140,8 +1140,15 @@ ApplicationWindow {
             Layout.fillHeight: true
             ScrollView {
                 id: mainScroll
+                objectName: "settingsScroll"
                 property int bufferDurationDraft: app.replayConfiguredSeconds
                 property int bufferMemoryDraft: app.replayMemoryLimitMiB
+                readonly property int audioTracks: app.systemAudioEnabled && app.microphoneEnabled && !app.mergeAudio
+                    ? 2 : (app.systemAudioEnabled || app.microphoneEnabled ? 1 : 0)
+                readonly property real mibPerSecond: (app.videoBitrateMbps * 1000000
+                    + audioTracks * app.audioBitrateKbps * 1000) / 8388608
+                readonly property int budgetMiB: app.recordingStats.limitMiB < app.replayMemoryLimitMiB
+                    ? Math.min(bufferMemoryDraft, app.recordingStats.limitMiB) : bufferMemoryDraft
                 property int videoProfileDraft: app.videoProfileIndex
                 property int videoFpsDraft: app.videoFps
                 property int videoBitrateDraft: app.videoBitrateMbps
@@ -1283,7 +1290,7 @@ ApplicationWindow {
                             description: mainScroll.videoProfileDraft === 0
                                 ? qsTr("Faster encoding on supported hardware. Fine details may be softer.")
                                 : mainScroll.videoProfileDraft === 2
-                                    ? qsTr("Temporarily lowers recording FPS under sustained 3D load on the display GPU.")
+                                    ? qsTr("Reduces recording to 45, 30 or 20 FPS under sustained GPU load and recovers gradually.")
                                     : qsTr("Keeps the selected frame rate unless recording falls behind.")
                             ThemedComboBox {
                                 objectName: "videoPerformanceProfile"
@@ -1430,7 +1437,7 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Memory limit")
-                            description: qsTr("Hard limit for replay packets; actual history can be shorter.")
+                            description: qsTr("Maximum for the replay buffer. Windows memory pressure can temporarily reduce it.")
                             ThemedSpinBox {
                                 id: memorySpin
                                 from: 128
@@ -1458,16 +1465,31 @@ ApplicationWindow {
                             }
                         }
                         SettingRow { title: qsTr("Currently buffered"); value: app.replayBufferSeconds.toFixed(1) + qsTr(" s") }
-                        SettingRow { title: qsTr("Memory in use"); value: app.replayMemoryMiB.toFixed(1) + " / " + app.replayMemoryLimitMiB + " MiB" }
+                        SettingRow { title: qsTr("Memory in use"); value: app.replayMemoryMiB.toFixed(1) + " / " + app.recordingStats.limitMiB + " MiB" }
+                        SettingRow { title: qsTr("Estimated size at target bitrate"); value: Math.ceil(mainScroll.mibPerSecond * mainScroll.bufferDurationDraft) + " MiB" }
+                        SettingRow {
+                            title: qsTr("Estimated history within limit")
+                            objectName: "historyEstimate"
+                            value: window.durationLabel(Math.floor(Math.min(mainScroll.bufferDurationDraft, mainScroll.budgetMiB / mainScroll.mibPerSecond)))
+                        }
                         Label {
                             Layout.fillWidth: true
-                            visible: ((app.videoBitrateMbps * 1000 + app.audioBitrateKbps) * mainScroll.bufferDurationDraft / 8 / 1024) > mainScroll.bufferMemoryDraft
+                            visible: app.recordingStats.limitMiB < app.replayMemoryLimitMiB
+                            text: qsTr("Low available memory. Temporary limit of %1 MiB.").arg(app.recordingStats.limitMiB)
+                            color: window.t.warningColor
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: mainScroll.mibPerSecond * mainScroll.bufferDurationDraft > mainScroll.budgetMiB
                             text: qsTr("The configured memory limit may shorten the requested history at the current bitrate.")
                             color: window.t.warningColor
                             wrapMode: Text.Wrap
                         }
                         RowLayout {
                             Layout.fillWidth: true
+                            Layout.topMargin: 12
+                            spacing: 16
                             ActionButton {
                                 text: qsTr("Apply buffer settings")
                                 prominent: true
@@ -1475,12 +1497,12 @@ ApplicationWindow {
                                          || mainScroll.bufferMemoryDraft !== app.replayMemoryLimitMiB
                                 onClicked: {
                                     if (app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft))
-                                        toast.show(app.replayActive ? qsTr("Buffer settings applied; history restarted") : qsTr("Buffer settings saved"), true)
+                                        toast.show(app.replayActive ? qsTr("Buffer updated without restarting") : qsTr("Buffer settings saved"), true)
                                     else
                                         toast.show(qsTr("Could not apply buffer settings"), false)
                                 }
                             }
-                            Label { Layout.fillWidth: true; text: qsTr("Applying while recording clears the current history."); color: window.t.textSecondary; wrapMode: Text.Wrap }
+                            Label { Layout.fillWidth: true; text: qsTr("Recording continues. Lower limits only remove the oldest footage that no longer fits."); color: window.t.textSecondary; wrapMode: Text.Wrap }
                         }
                     }
                     Panel {
@@ -1587,6 +1609,18 @@ ApplicationWindow {
                             ActionButton { text: qsTr("Updates"); onClicked: window.showUpdates() }
                         }
                         SettingRow { title: qsTr("Qt runtime"); value: app.qtVersion }
+                    }
+                    Panel {
+                        visible: window.currentPage === "Settings/App"
+                        heading: qsTr("Recording performance")
+                        SettingRow { title: qsTr("Encoding speed"); value: app.replayActive ? app.recordingStats.encoded.toFixed(1) + " FPS" : "—" }
+                        SettingRow { title: qsTr("Recording limit"); value: !app.replayActive ? "—" : app.recordingStats.idle ? qsTr("Idle") : app.recordingStats.target + " FPS" }
+                        SettingRow { title: qsTr("Display GPU (3D)"); visible: app.recordingStats.total >= 0; value: app.recordingStats.total.toFixed(1) + " %" }
+                        SettingRow { title: qsTr("Other apps on display GPU (3D)"); visible: app.recordingStats.load >= 0; value: app.recordingStats.load.toFixed(1) + " %" }
+                        SettingRow { title: qsTr("GPU queue full"); value: String(app.recordingStats.busy) }
+                        SettingRow { title: qsTr("Frames replaced before encoding"); value: String(app.recordingStats.superseded) }
+                        SettingRow { title: qsTr("Encoder restarts"); value: String(app.recordingStats.restarts) }
+                        Label { Layout.fillWidth: true; color: window.t.textSecondary; wrapMode: Text.Wrap; text: qsTr("Recording pauses when Windows locks and starts a new history on unlock.") }
                     }
                     Panel {
                         visible: window.currentPage === "Settings/App"

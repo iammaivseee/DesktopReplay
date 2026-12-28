@@ -7,12 +7,15 @@ param(
     [switch]$Idle,
     [switch]$NoCursor,
     [switch]$HalfRate,
-    [switch]$Scale720
+    [switch]$Scale720,
+    [switch]$Dirty,
+    [switch]$Adaptive,
+    [string]$BuildDir = 'out/build/release'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'out/build/release/dr_gpu_replay_probe.exe'
+$exe = Join-Path (Join-Path $root $BuildDir) 'dr_gpu_replay_probe.exe'
 if (!(Test-Path -LiteralPath $exe)) { throw 'Build the release preset first.' }
 $options = switch ($Mode) {
     'IntelAuto'   { '--hybrid'; '--auto' }
@@ -20,6 +23,8 @@ $options = switch ($Mode) {
     'NvidiaAuto'  { '--auto' }
 }
 $options = @($options)
+if ($Dirty) { $options += '--dirty' }
+if ($Adaptive) { $options += '--adaptive' }
 if ($Idle) { $options += '--idle' }
 if ($Stress) { $options += '--stress' }
 if ($NoCursor) { $options += '--no-cursor' }

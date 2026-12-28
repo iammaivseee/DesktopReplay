@@ -72,6 +72,30 @@ int main(int argc, char** argv)
         qt.processEvents();
         return view && view->grabWindow().save(QDir(previews).filePath(name + ".png"));
     };
+    CHECK_UI(window->setProperty("currentPage", "Replay/Buffer"));
+    qt.processEvents();
+    auto* estimate = window->findChild<QObject*>("historyEstimate");
+    CHECK_UI(estimate && !estimate->property("value").toString().isEmpty());
+    CHECK_UI(app.applyReplayBufferSettings(360, 512));
+    CHECK_UI(settings.load() && settings.settings().replayBuffer.memoryLimitMiB == 512);
+    CHECK_UI(app.recordingStats().value("limitMiB").toInt() == 512);
+    app.sessionLocked(true);
+    CHECK_UI(!app.setRecordingEnabled(true));
+    app.sessionLocked(false);
+    CHECK_UI(!app.replayActive());
+    CHECK_UI(preview("buffer"));
+    CHECK_UI(window->setProperty("currentPage", "Settings/App"));
+    qt.processEvents();
+    if (!previews.isEmpty()) {
+        auto* scroll = window->findChild<QObject*>("settingsScroll");
+        CHECK_UI(scroll);
+        auto* viewport = scroll->property("contentItem").value<QObject*>();
+        CHECK_UI(viewport);
+        viewport->setProperty("contentY", viewport->property("contentHeight").toDouble()
+                              - viewport->property("height").toDouble());
+        CHECK_UI(preview("diagnostics"));
+        viewport->setProperty("contentY", 0);
+    }
     CHECK_UI(window->setProperty("currentPage", "Video"));
     qt.processEvents();
     auto* profile = window->findChild<QObject*>("videoPerformanceProfile");

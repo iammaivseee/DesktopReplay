@@ -20,6 +20,39 @@
 #endif
 #include <dwmapi.h>
 #include <windows.h>
+#include <wtsapi32.h>
+#include <QAbstractNativeEventFilter>
+
+class SessionWatcher final : public QAbstractNativeEventFilter {
+public:
+    SessionWatcher(HWND window, dr::Application& app) : m_window(window), m_app(app) {
+        if (m_window && WTSRegisterSessionNotification(m_window, NOTIFY_FOR_THIS_SESSION))
+            QCoreApplication::instance()->installNativeEventFilter(this);
+        else {
+            m_window = nullptr;
+            DR_LOG_WARN("Session lock notifications unavailable");
+        }
+    }
+    ~SessionWatcher() override {
+        if (m_window) {
+            QCoreApplication::instance()->removeNativeEventFilter(this);
+            WTSUnRegisterSessionNotification(m_window);
+        }
+    }
+    bool nativeEventFilter(const QByteArray&, void* message, qintptr*) override {
+        const auto* msg = static_cast<MSG*>(message);
+        if (msg && msg->hwnd == m_window && msg->message == WM_WTSSESSION_CHANGE
+            && (msg->wParam == WTS_SESSION_LOCK || msg->wParam == WTS_SESSION_UNLOCK)) {
+            QMetaObject::invokeMethod(&m_app, [this, locked = msg->wParam == WTS_SESSION_LOCK] {
+                m_app.sessionLocked(locked);
+            }, Qt::QueuedConnection);
+        }
+        return false;
+    }
+private:
+    HWND m_window;
+    dr::Application& m_app;
+};
 #endif
 
 #include <cstdlib>
@@ -193,6 +226,7 @@ int main(int argc, char* argv[])
     }
 
 #ifdef Q_OS_WIN
+    SessionWatcher session(mainWindow ? reinterpret_cast<HWND>(mainWindow->winId()) : nullptr, application);
     // Match the native title bar to the in-app theme; QML controls cannot
     // reach the non-client area.
     if (auto* rootWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {

@@ -60,6 +60,15 @@ Application::Application(SettingsManager settings, QObject* parent)
             if (m_recordingError.isEmpty()) m_recordingError = m_capture.lastError();
             stopRecording();
         }
+        if (m_replay && m_sampleTime.isValid() && m_sampleTime.elapsed() >= 1900) {
+            const auto count = m_replay->encodedFrames();
+            m_encodedFps = (count - m_previousFrames) * 1000.0 / m_sampleTime.restart();
+            m_previousFrames = count;
+            MEMORYSTATUSEX memory{};
+            memory.dwLength = sizeof(memory);
+            if (GlobalMemoryStatusEx(&memory))
+                m_replay->updateAvailableMemory(memory.ullAvailPhys >> 20, memory.ullTotalPhys >> 20);
+        }
 #endif
         emit replayStatsChanged();
     });
@@ -340,6 +349,9 @@ bool Application::prepareEncoder(const MonitorInfo& monitor, ID3D11Device* devic
         delete engine;
         return false;
     }
+    m_previousFrames = 0;
+    m_encodedFps = 0;
+    m_sampleTime.start();
     m_replay = engine;
     DR_LOG_INFO("Replay buffer records the last {} s in RAM ({} MiB limit, {} fps)",
                 settings.replayBuffer.maxDurationSeconds, settings.replayBuffer.memoryLimitMiB,
@@ -906,9 +918,46 @@ bool Application::canUseVideoResolution(int resolutionIndex, int monitorIndex) c
         && requested.height() <= monitor.resolution.height();
 }
 
+QVariantMap Application::recordingStats() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_replay) {
+        return {{"limitMiB", int(m_replay->effectiveLimit() >> 20)},
+                {"total", m_replay->totalGpuLoad()}, {"load", m_replay->externalGpuLoad()}, {"target", m_replay->captureFps()},
+                {"encoded", m_encodedFps}, {"idle", m_replay->idle()},
+                {"busy", qulonglong(m_replay->busyFrames())},
+                {"superseded", qulonglong(m_replay->supersededFrames())},
+                {"restarts", qulonglong(m_replay->encoderRestarts())}};
+    }
+#endif
+    return {{"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
+            {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
+}
+
+void Application::sessionLocked(bool locked)
+{
+    if (locked == m_locked) return;
+    m_locked = locked;
+    if (locked) {
+        m_resumeOnUnlock = replayActive();
+        if (m_resumeOnUnlock) {
+            cancelSelectiveSave();
+            stopRecording();
+            emit replayStatsChanged();
+        }
+    } else if (m_resumeOnUnlock) {
+        m_resumeOnUnlock = false;
+        setRecordingEnabled(true);
+    }
+}
+
 bool Application::setRecordingEnabled(bool enabled)
 {
 #ifdef DR_HAS_ENCODING
+    if (m_locked) {
+        if (!enabled) m_resumeOnUnlock = false;
+        return !enabled;
+    }
     if (enabled && replayActive()) return true;
     if (enabled) {
         const bool ok = restartRecording();
@@ -1015,14 +1064,11 @@ bool Application::applyReplayBufferSettings(int durationSeconds, int memoryLimit
         return false;
     }
 
-    if (replayActive() && !restartRecording()) {
-        m_settings.setSettings(previous);
-        if (!m_settings.save()) DR_LOG_WARN("Could not restore buffer settings");
-        restartRecording();
-        emit replayBufferSettingsChanged();
-        emit replayStatsChanged();
-        return false;
-    }
+#ifdef DR_HAS_ENCODING
+    if (m_replay)
+        m_replay->setBufferLimits(updated.replayBuffer.maxDurationSeconds,
+            size_t(updated.replayBuffer.memoryLimitMiB) * 1024 * 1024);
+#endif
     emit replayBufferSettingsChanged();
     emit replayStatsChanged();
     return true;

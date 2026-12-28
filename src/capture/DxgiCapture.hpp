@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QList>
 #include <QPoint>
+#include <QRect>
 #include <QSize>
 #include <QString>
 
@@ -46,6 +47,9 @@ struct CaptureFrame {
 
     // Dirty and move rectangles are relative to the output and are copied out of
     // the DXGI metadata buffer so they remain valid after the next acquire().
+    // Bounding box of all updates since the previous acquisition. Empty
+    // means the caller must refresh the whole image.
+    QRect changedArea;
     QList<RECT> dirtyRects;
     QList<MoveRect> moveRects;
 

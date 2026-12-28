@@ -35,17 +35,102 @@ using namespace dr;
 TEST(ReplayEncoderChoice, AdaptiveLoadRequiresSustainedPressureAndRecovers)
 {
     LoadHysteresis state;
-    EXPECT_FALSE(state.update(100));
-    EXPECT_FALSE(state.update(90));
-    EXPECT_FALSE(state.update(94));
-    EXPECT_TRUE(state.update(96));
-    EXPECT_TRUE(state.update(86));
-    EXPECT_TRUE(state.update(75));
-    EXPECT_TRUE(state.update(80));
-    EXPECT_FALSE(state.update(82));
-    EXPECT_FALSE(state.update(99));
-    EXPECT_TRUE(state.update(99));
-    EXPECT_FALSE(state.update(-1));
+    EXPECT_EQ(state.update(100), 0);
+    EXPECT_EQ(state.update(83), 0);
+    for (int level = 1; level <= 3; ++level) {
+        const double load = level == 1 ? 85 : level == 2 ? 92 : 97;
+        EXPECT_EQ(state.update(load), level - 1);
+        EXPECT_EQ(state.update(load), level);
+        EXPECT_EQ(state.update(load - 1), level);
+    }
+    for (int level = 3; level > 0; --level) {
+        EXPECT_EQ(state.update(0), level);
+        EXPECT_EQ(state.update(0), level);
+        EXPECT_EQ(state.update(0), level - 1);
+    }
+    EXPECT_EQ(state.update(99), 0);
+    EXPECT_EQ(state.update(99), 3);
+    EXPECT_EQ(state.update(-1), 0);
+}
+
+TEST(ReplayPacing, FractionalStepsKeepTheStreamTimeline)
+{
+    TickStride pacing;
+    for (int fps : {30, 45, 60}) {
+        for (const int level : {0, 1, 2, 3, 2, 1, 0}) {
+            const int target = LoadHysteresis::fps(fps, level, false);
+            const int limit[] = {60, 45, 30, 20};
+            EXPECT_EQ(target, std::min(fps, limit[level]));
+            EXPECT_LE(LoadHysteresis::fps(fps, level, true), fps / 2);
+            int total = 0;
+            for (int i = 0; i < target; ++i) {
+                const int ticks = pacing.next(fps, target);
+                EXPECT_GE(ticks, 1);
+                total += ticks;
+                EXPECT_LE(std::abs(total * target - fps * (i + 1)), target / 2);
+            }
+            EXPECT_EQ(total, fps);
+        }
+    }
+}
+
+TEST(ReplayMemory, TemporaryLimitRecoversAndRespectsChanges)
+{
+    MemoryBudget budget;
+    constexpr size_t mib = 1024 * 1024;
+    EXPECT_EQ(budget.configure(2048 * mib), 2048 * mib);
+    EXPECT_EQ(budget.sample(100, 16384, 800 * mib), 2048 * mib);
+    EXPECT_EQ(budget.sample(100, 16384, 800 * mib), 672 * mib);
+    EXPECT_EQ(budget.configure(1024 * mib), 672 * mib);
+    for (int i = 0; i < 50; ++i) budget.sample(80, 16384, 200 * mib);
+    EXPECT_EQ(budget.sample(1500, 16384, 200 * mib), 128 * mib);
+    for (int i = 0; i < 2; ++i) EXPECT_EQ(budget.sample(3200, 16384, 0), 128 * mib);
+    EXPECT_EQ(budget.sample(3200, 16384, 0), 192 * mib);
+    for (int i = 0; i < 50; ++i) budget.sample(3200, 16384, 0);
+    EXPECT_EQ(budget.sample(3200, 16384, 0), 1024 * mib);
+    EXPECT_EQ(budget.configure(0), 0u);
+    EXPECT_EQ(budget.sample(50, 16384, 0), 0u);
+}
+
+TEST(ReplayMemory, LiveLimitsKeepSessionAndFrozenExport)
+{
+    ReplayEngine engine;
+    ReplayEngineConfig cfg;
+    cfg.size = QSize(320, 180);
+    cfg.preferredEncoder = "libx264";
+    cfg.gopSeconds = 1;
+    cfg.bufferSeconds = 15;
+    cfg.memoryLimitBytes = 256 * 1024 * 1024;
+    QString error;
+    ASSERT_TRUE(engine.start(cfg, &error)) << error.toStdString();
+    QImage frame(cfg.size, QImage::Format_ARGB32);
+    frame.fill(Qt::darkBlue);
+    for (int i = 0; i < 80; ++i) {
+        engine.submitFrame(frame);
+        QThread::msleep(34);
+    }
+    const auto before = engine.stats();
+    ASSERT_GT(before.durationSeconds, 2);
+    std::vector<ReplayPacketPtr> frozen;
+    VideoStreamInfo info;
+    ASSERT_TRUE(engine.createSnapshot(10, &frozen, &info, &error));
+    const auto lastPts = frozen.back()->packet->pts;
+    engine.setBufferLimits(1.5, 128 * 1024 * 1024);
+    for (int i = 0; i < 14; ++i) {
+        engine.submitFrame(frame);
+        QThread::msleep(34);
+    }
+    const auto after = engine.stats();
+    EXPECT_GT(after.firstPts, before.firstPts);
+    EXPECT_GT(after.lastPts, lastPts);
+    EXPECT_LE(after.durationSeconds, 1.5);
+    EXPECT_EQ(frozen.front()->packet->pts, before.firstPts);
+    EXPECT_EQ(frozen.back()->packet->pts, lastPts);
+    engine.setBufferLimits(60, 512 * 1024 * 1024);
+    EXPECT_EQ(engine.stats().firstPts, after.firstPts);
+    EXPECT_EQ(engine.encoderRestarts(), 0u);
+    EXPECT_TRUE(engine.isRunning());
+    engine.stop();
 }
 
 TEST(VideoEncoder, RateControlModesAtAllFrameRates)

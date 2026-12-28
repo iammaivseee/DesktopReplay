@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <functional>
 #include <QByteArray>
 #include <QImage>
 #include <QPoint>
@@ -20,9 +21,12 @@ public:
     // drops the incoming image instead of stalling the game or growing a queue.
     bool pending() const { return m_count != 0; }
     bool full() const { return m_count == m_staging.size(); }
-    QByteArray takeReady(QString* error);
+    // The upload callback consumes mapped rows synchronously and must not
+    // retain the pointer past the call. A false return requests a host copy.
+    using Upload = std::function<bool(const void*, UINT)>;
+    QByteArray takeReady(QString* error, const Upload& upload);
     std::shared_ptr<ID3D11Texture2D> convert(const CaptureFrame& frame, ID3D11Texture2D* source,
-                                             QSize output, bool& busy, QString* error);
+                                             QSize output, bool& busy, QString* error, bool ownedInput = false);
     bool queue(const CaptureFrame& frame, QSize output, bool captureCursor, QString* error);
 
 private:
@@ -37,6 +41,8 @@ private:
     Ptr<ID3D11VideoProcessorEnumerator> m_enumerator;
     Ptr<ID3D11Texture2D> m_inputCopy;
     Ptr<ID3D11VideoProcessorInputView> m_copyView;
+    Ptr<ID3D11VideoProcessorInputView> m_composedView;
+    ID3D11Texture2D* m_composedSource = nullptr; // Kept alive by m_composedView.
     struct Cursor { QImage image; QPoint topLeft; };
     std::array<Cursor, 2> m_cursors;
     QSize m_sourceSize;

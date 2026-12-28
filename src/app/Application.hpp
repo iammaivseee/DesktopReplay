@@ -13,6 +13,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantMap>
 
 namespace dr {
 
@@ -45,6 +46,7 @@ class Application : public QObject {
     Q_PROPERTY(QString replayEncoder READ replayEncoder NOTIFY replayStatsChanged)
     Q_PROPERTY(QString replayError READ replayError NOTIFY replayStatsChanged)
     Q_PROPERTY(double replayBufferSeconds READ replayBufferSeconds NOTIFY replayStatsChanged)
+    Q_PROPERTY(QVariantMap recordingStats READ recordingStats NOTIFY replayStatsChanged)
     Q_PROPERTY(double replayMemoryMiB READ replayMemoryMiB NOTIFY replayStatsChanged)
     Q_PROPERTY(int replayConfiguredSeconds READ replayConfiguredSeconds NOTIFY replayBufferSettingsChanged)
     Q_PROPERTY(int replayMemoryLimitMiB READ replayMemoryLimitMiB NOTIFY replayBufferSettingsChanged)
@@ -138,6 +140,8 @@ public:
     QString captureResolution() const;
 
     bool replayActive() const;
+    QVariantMap recordingStats() const;
+    void sessionLocked(bool locked);
     Q_INVOKABLE bool setRecordingEnabled(bool enabled);
     QString replayEncoder() const;
     QString replayError() const;
@@ -276,6 +280,10 @@ private:
     ReplayFramePipeline m_pipeline;
     void stopRecording();
     QTimer m_statsTimer;
+    QElapsedTimer m_sampleTime;
+    quint64 m_previousFrames = 0;
+    double m_encodedFps = 0;
+    bool m_locked = false, m_resumeOnUnlock = false;
     QElapsedTimer m_lastSaveRequest;
     bool m_captureCursor = true;
     QString m_outputDirectory;

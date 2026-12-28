@@ -52,6 +52,9 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
     }
 
     m_config = config;
+    m_budget = {};
+    setBufferLimits(config.bufferSeconds, config.memoryLimitBytes);
+    m_busyFrames = m_encodedFrames = m_superseded = 0;
     m_idle = false;
     m_throttleUntil = 0;
     m_busyStreak = 0;
@@ -124,7 +127,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                 return;
             }
             m_audioBuffer->push(packet, m_clock.nsecsElapsed(), 1);
-            m_audioBuffer->trim(m_config.bufferSeconds, size_t{64} * 1024u * 1024u);
+            m_audioBuffer->trim(m_duration.load(), size_t{64} * 1024u * 1024u);
         };
 
         QString audioError;
@@ -170,7 +173,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                 m_systemOnlyBuffer = std::make_unique<ReplayBuffer>(1, config.audioSampleRate, false);
                 audioConfig.onPacket = [this](const AVPacket& packet) {
                     m_systemOnlyBuffer->push(packet, m_clock.nsecsElapsed(), 1);
-                    m_systemOnlyBuffer->trim(m_config.bufferSeconds, size_t{64} * 1024u * 1024u);
+                    m_systemOnlyBuffer->trim(m_duration.load(), size_t{64} * 1024u * 1024u);
                 };
                 m_systemOnlyEncoder = AudioEncoder::create(audioConfig, &audioError);
                 if (!m_systemOnlyEncoder) {
@@ -281,7 +284,7 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
     c.onPacket = [this](const AVPacket& packet) {
         if (!m_buffer) return;
         m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
-        m_buffer->trimWithAudio(m_config.bufferSeconds, m_config.memoryLimitBytes,
+        m_buffer->trimWithAudio(m_duration.load(), m_limitBytes.load(),
                                 m_audioBuffer.get(), m_systemOnlyBuffer.get());
     };
     auto encoder = VideoEncoder::create(c, error);
@@ -296,6 +299,19 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
         }
     }
     return encoder;
+}
+
+void ReplayEngine::setBufferLimits(double seconds, size_t bytes)
+{
+    m_duration.store(seconds);
+    m_limitBytes.store(m_budget.configure(bytes));
+}
+
+void ReplayEngine::updateAvailableMemory(size_t availableMiB, size_t totalMiB)
+{
+    if (!m_buffer) return;
+    m_limitBytes.store(m_budget.sample(availableMiB, totalMiB, stats().memoryBytes));
+    // The next video packet enforces both limits on the worker, even in idle.
 }
 
 void ReplayEngine::monitorAdapter(LUID adapter)
@@ -318,6 +334,7 @@ void ReplayEngine::failCapture(const QString& reason)
 void ReplayEngine::reportCapturePressure(bool busy)
 {
     if (!busy) { m_busyStreak = 0; return; }
+    ++m_busyFrames;
     if (++m_busyStreak >= 3) {
         m_throttleUntil.store(m_clock.nsecsElapsed() + 1500000000LL, std::memory_order_relaxed);
         m_busyStreak = 0;
@@ -344,6 +361,7 @@ void ReplayEngine::submitNv12(QByteArray pixels)
     m_latestFrame = {};
     m_latestGpu.reset();
     m_latestNv12 = std::move(pixels);
+    if (m_hasFrame) ++m_superseded;
     m_hasFrame = true;
     m_cv.notify_one();
 }
@@ -366,6 +384,7 @@ bool ReplayEngine::submitGpuFrame(ID3D11Device* device, std::shared_ptr<ID3D11Te
     m_latestGpu = std::move(texture);
     m_latestNv12.clear();
     m_latestFrame = QImage();
+    if (m_hasFrame) ++m_superseded;
     m_hasFrame = true;
     m_cv.notify_one();
     return true;
@@ -382,6 +401,7 @@ void ReplayEngine::submitFrame(const QImage& frame)
     m_latestGpu.reset();
     m_latestNv12.clear();
     m_latestFrame = frame;
+    if (m_hasFrame) ++m_superseded;
     m_hasFrame = true;
     m_cv.notify_one();
 }
@@ -466,6 +486,7 @@ void ReplayEngine::workerLoop()
     int64_t frameIndex = 0;
     int64_t lastFresh = 0;
     int slowFrames = 0;
+    TickStride pacing;
     const int fps = m_config.fps;
     const int idleFps = m_config.profile == PerformanceProfile::Economy ? 5 : 10;
     QString error;
@@ -485,7 +506,7 @@ void ReplayEngine::workerLoop()
                 // A fixed timeout alone can repeatedly miss a frame by a few
                 // microseconds and then overwrite it before the next deadline.
                 idle = frameIndex - lastFresh > fps / 4;
-                const int stride = backlogged() && fps >= 30 ? 2 : 1;
+                const int stride = pacing.next(fps, captureFps());
                 const int64_t earliest = frameIndex + stride - 1;
                 const bool still = frameIndex - lastFresh > 3LL * fps;
                 // At 45 fps alternate 22 and 23 ticks for two still images per second.
@@ -557,6 +578,7 @@ void ReplayEngine::workerLoop()
                 slowFrames = 0;
             }
         } else slowFrames = 0;
+        ++m_encodedFrames;
         if (fresh) m_freshFrames.fetch_add(1, std::memory_order_relaxed);
         ++frameIndex;
     }

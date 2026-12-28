@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(DesktopReplay
-    VERSION 0.7.0
+    VERSION 0.8.0
     DESCRIPTION "Continuous desktop replay buffer for Windows"
     LANGUAGES C CXX
 )
@@ -9,6 +9,21 @@ project(DesktopReplay
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Ninja compares /showIncludes markers byte for byte. CMake can transcode
+# localized MSVC output with the wrong code page and silently record zero
+# header dependencies. Probe the actual compiler bytes in the build shell.
+if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    set(_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles")
+    file(WRITE "${_probe_dir}/dr_include_probe.h" "// dependency probe\n")
+    file(WRITE "${_probe_dir}/dr_include_probe.cpp" "#include \"dr_include_probe.h\"\n")
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" /nologo /Zs /showIncludes
+        "${_probe_dir}/dr_include_probe.cpp"
+        OUTPUT_VARIABLE _includes ERROR_VARIABLE _includes ENCODING NONE)
+    if(_includes MATCHES "([^\r\n]+: +)[A-Za-z]:[/\\\\][^\r\n]*dr_include_probe[.]h")
+        set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_1}")
+    endif()
+endif()
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
@@ -242,6 +257,10 @@ if(DESKTOPREPLAY_ENABLE_ENCODING AND EXISTS "${DR_FFMPEG_ROOT}/include/libavcode
         target_compile_options(dr_buffer_probe PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8)
     endif()
     dr_deploy_ffmpeg_runtime(dr_buffer_probe)
+    add_executable(dr_gpu_render_load tools/GpuRenderLoad.cpp)
+    target_include_directories(dr_gpu_render_load PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(dr_gpu_render_load PRIVATE d3d11 dxgi d3dcompiler)
+
     add_executable(dr_gpu_replay_probe tools/GpuReplayProbe.cpp)
     target_link_libraries(dr_gpu_replay_probe PRIVATE dr_capture dr_encode Qt6::Core Qt6::Gui)
     dr_deploy_ffmpeg_runtime(dr_gpu_replay_probe)
@@ -311,7 +330,7 @@ target_compile_definitions(DesktopReplay PRIVATE
 )
 
 if(WIN32)
-    target_link_libraries(DesktopReplay PRIVATE dwmapi)
+    target_link_libraries(DesktopReplay PRIVATE dwmapi wtsapi32)
 endif()
 
 if(TARGET dr_encode)

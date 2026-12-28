@@ -2,6 +2,19 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Display GPU (3D)</source><translation>Общая нагрузка на GPU монитора (3D)</translation></message>
+        <message><source>Estimated size at target bitrate</source><translation>Оценка по заданному битрейту</translation></message>
+        <message><source>Estimated history within limit</source><translation>Ожидаемая длительность в пределах лимита</translation></message>
+        <message><source>Low available memory. Temporary limit of %1 MiB.</source><translation>Мало свободной ОЗУ. Временный лимит — %1 МиБ.</translation></message>
+        <message><source>Recording performance</source><translation>Производительность записи</translation></message>
+        <message><source>Encoding speed</source><translation>Частота кодирования</translation></message>
+        <message><source>Recording limit</source><translation>Лимит частоты записи</translation></message>
+        <message><source>Idle</source><translation>Простой</translation></message>
+        <message><source>Other apps on display GPU (3D)</source><translation>Нагрузка других приложений на GPU монитора (3D)</translation></message>
+        <message><source>GPU queue full</source><translation>Пропущено при занятой очереди GPU</translation></message>
+        <message><source>Frames replaced before encoding</source><translation>Заменено до кодирования</translation></message>
+        <message><source>Encoder restarts</source><translation>Перезапуски кодировщика</translation></message>
+        <message><source>Recording pauses when Windows locks and starts a new history on unlock.</source><translation>При блокировке Windows запись приостанавливается. После разблокировки история начнётся заново.</translation></message>
         <message><source>%1 min %2 s</source><translation>%1 мин %2 с</translation></message>
         <message><source>+ Add</source><translation>+ Добавить</translation></message>
         <message><source>Add</source><translation>Добавить</translation></message>
@@ -26,7 +39,7 @@
         <message><source>Adaptive</source><translation>Адаптивный</translation></message>
         <message><source>Faster encoding on supported hardware. Fine details may be softer.</source><translation>Ускоряет кодирование на совместимых видеокартах. Мелкие детали могут быть менее чёткими.</translation></message>
         <message><source>Keeps the selected frame rate unless recording falls behind.</source><translation>Сохраняет выбранную частоту кадров, пока запись успевает за захватом.</translation></message>
-        <message><source>Temporarily lowers recording FPS under sustained 3D load on the display GPU.</source><translation>Временно снижает FPS записи при высокой нагрузке на 3D-блок видеокарты монитора.</translation></message>
+        <message><source>Reduces recording to 45, 30 or 20 FPS under sustained GPU load and recovers gradually.</source><translation>При высокой нагрузке на GPU снижает частоту до 45, 30 или 20 кадров/с и постепенно восстанавливает её.</translation></message>
         <message><source>Video codec</source><translation>Видеокодек</translation></message>
         <message><source>HEVC and AV1 need hardware support. Lower the bitrate to use less memory.</source><translation>Для HEVC и AV1 нужна аппаратная поддержка. Чтобы уменьшить расход ОЗУ, снизьте битрейт.</translation></message>
         <message><source>Could not start this codec. Try another encoder or H.264.</source><translation>Не удалось запустить кодек. Выберите другой кодировщик или H.264.</translation></message>
@@ -535,8 +548,8 @@
         </message>
         <message>
             <location filename="../ui/Main.qml" line="776" />
-            <source>Hard limit for replay packets; actual history can be shorter.</source>
-            <translation>Жёсткий предел памяти; фактическая история может быть короче.</translation>
+            <source>Maximum for the replay buffer. Windows memory pressure can temporarily reduce it.</source>
+            <translation>При нехватке оперативной памяти программа временно снизит этот лимит.</translation>
         </message>
         <message>
             <location filename="../ui/Main.qml" line="785" />
@@ -565,8 +578,8 @@
         </message>
         <message>
             <location filename="../ui/Main.qml" line="821" />
-            <source>Buffer settings applied; history restarted</source>
-            <translation>Настройки буфера применены; история очищена</translation>
+            <source>Buffer updated without restarting</source>
+            <translation>Буфер обновлён без перезапуска</translation>
         </message>
         <message>
             <location filename="../ui/Main.qml" line="821" />
@@ -580,8 +593,8 @@
         </message>
         <message>
             <location filename="../ui/Main.qml" line="826" />
-            <source>Applying while recording clears the current history.</source>
-            <translation>Применение во время записи очищает текущую историю.</translation>
+            <source>Recording continues. Lower limits only remove the oldest footage that no longer fits.</source>
+            <translation>Запись продолжится. При уменьшении лимитов удалится только самая старая часть истории, которая больше не помещается.</translation>
         </message>
         <message>
             <location filename="../ui/Main.qml" line="831" />

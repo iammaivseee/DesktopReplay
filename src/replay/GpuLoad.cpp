@@ -15,7 +15,8 @@ struct Query {
     ~Query() { if (handle) PdhCloseQuery(handle); }
 };
 
-double sample(PDH_HCOUNTER counter, LUID adapter, std::vector<PDH_FMT_COUNTERVALUE_ITEM_W>& items)
+double sample(PDH_HCOUNTER counter, LUID adapter, std::vector<PDH_FMT_COUNTERVALUE_ITEM_W>& items,
+              double& external)
 {
     DWORD bytes = 0, count = 0;
     if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bytes, &count, nullptr) != PDH_MORE_DATA
@@ -24,7 +25,8 @@ double sample(PDH_HCOUNTER counter, LUID adapter, std::vector<PDH_FMT_COUNTERVAL
     if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bytes, &count, items.data()) != ERROR_SUCCESS)
         return -1;
     // Sum processes sharing one physical engine, never different engines.
-    std::map<std::pair<unsigned, unsigned>, double> totals;
+    struct EngineTime { double total = 0, others = 0; };
+    std::map<std::pair<unsigned, unsigned>, EngineTime> totals;
     double peak = -1;
     for (DWORD i = 0; i < count; ++i) {
         const auto& item = items[i];
@@ -34,9 +36,11 @@ double sample(PDH_HCOUNTER counter, LUID adapter, std::vector<PDH_FMT_COUNTERVAL
         if (swscanf_s(item.szName, L"pid_%u_luid_%x_%x_phys_%u_eng_%u",
                       &pid, &high, &low, &physical, &engine) != 5
             || high != static_cast<unsigned>(adapter.HighPart) || low != adapter.LowPart) continue;
-        auto& total = totals[{physical, engine}];
-        if (pid != GetCurrentProcessId()) total += item.FmtValue.doubleValue;
-        peak = std::max(peak, total);
+        auto& usage = totals[{physical, engine}];
+        usage.total += item.FmtValue.doubleValue;
+        if (pid != GetCurrentProcessId()) usage.others += item.FmtValue.doubleValue;
+        external = std::max(external, std::min(100.0, usage.others));
+        peak = std::max(peak, usage.total);
     }
     return std::min(100.0, peak);
 }
@@ -64,12 +68,14 @@ void GpuLoad::start(LUID adapter)
         while (!token.stop_requested()) {
             wake.wait_for(lock, token, std::chrono::seconds(1), [] { return false; });
             if (token.stop_requested()) break;
+            double external = -1;
             const double load = PdhCollectQueryData(query.handle) == ERROR_SUCCESS
-                ? sample(counter, adapter, items) : -1;
-            m_percent.store(load, std::memory_order_relaxed);
-            const bool limit = state.update(load);
-            if (m_limited.exchange(limit) != limit)
-                DR_LOG_INFO("GPU pressure limit {}, external 3D load {:.1f}%", limit, load);
+                ? sample(counter, adapter, items, external) : -1;
+            m_percent.store(external, std::memory_order_relaxed);
+            m_total.store(load, std::memory_order_relaxed);
+            const int limit = state.update(load);
+            if (m_level.exchange(limit) != limit)
+                DR_LOG_INFO("GPU pressure limit {}, total 3D {:.1f}%, external {:.1f}%", limit, load, external);
         }
     });
 }
@@ -77,7 +83,8 @@ void GpuLoad::start(LUID adapter)
 void GpuLoad::stop()
 {
     m_thread = {};
-    m_limited = false;
+    m_level = 0;
     m_percent = -1;
+    m_total = -1;
 }
 }

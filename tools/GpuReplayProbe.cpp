@@ -88,7 +88,11 @@ int main(int argc, char** argv) {
     if (amd) config.preferredEncoder = "h264_amf";
     config.captureVendorId = amd ? 0x1002 : hybrid ? 0x8086 : 0x10de;
     const bool stress = app.arguments().contains("--stress");
-    const int duration = stress ? 36 : resume ? 8 : 6;
+    const bool pressure = app.arguments().contains("--pressure");
+    const int duration = pressure ? 26 : stress ? (app.arguments().contains("--soak") ? 180 : 36) : resume ? 8 : 6;
+    const bool dirty = app.arguments().contains("--dirty");
+    const bool duplicates = app.arguments().contains("--duplicates");
+    if ((dirty || duplicates) && (stress || resume || formatSwitch || idle || legacy)) return 24;
     config.bufferSeconds = stress ? 5 : 10;
     if (stress) config.memoryLimitBytes = 8 * 1024 * 1024;
     const bool cursor = !app.arguments().contains("--no-cursor");
@@ -189,10 +193,36 @@ int main(int argc, char** argv) {
         context->ClearRenderTargetView(hdrView.Get(), green);
     }
     dr::TextureReader reader;
+    if (dirty) {
+        // Read pixels back only in this preflight, outside the timed section.
+        dr::GpuFrameComposer composer;
+        bool busy = false;
+        auto draw = [&]() {
+            composer.invalidateBackground();
+            auto composed = composer.compose(frame, {1920, 1080}, true, &busy, &error);
+            return composed ? reader.read(device.Get(), context.Get(), composed.get(), &error) : QImage();
+        };
+        auto first = draw();
+        if (first.isNull() || first.pixelColor(81, 81).red() < 240 || first.pixelColor(81, 81).green() < 240) return 25;
+        frame.cursorPosition.x = 150;
+        frame.changedArea = QRect(400, 400, 2, 2);
+        D3D11_BOX patch{400, 400, 0, 402, 402, 1};
+        const uint32_t blue[] = {0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff};
+        context->UpdateSubresource(frame.texture.Get(), 0, &patch, blue, 8, 0);
+        auto second = draw();
+        if (second.isNull() || second.pixelColor(81, 81).green() > 5
+            || second.pixelColor(151, 81).green() < 240 || second.pixelColor(400, 400).blue() < 240
+            || composer.partialFrames() != 1) return 26;
+        composer.invalidateBackground(); // Skipped frame: partial data must be ignored.
+        context->ClearRenderTargetView(view.Get(), color);
+        auto third = draw();
+        if (third.isNull() || third.pixelColor(400, 400).blue() > 5 || composer.partialFrames() != 1) return 27;
+    }
     using Clock = std::chrono::steady_clock;
     std::vector<double> times;
     auto submit = [&](int i) {
-        frame.hasNewImage = !pointerOnly || i == 0;
+        frame.hasNewImage = (!pointerOnly && !duplicates) || i == 0;
+        if (dirty) frame.changedArea = QRect(400, 400, 64, 64);
         if (formatSwitch) {
             // A short interruption followed by sustained FP16. Return to SDR
             // on a pointer event to exercise stale cursor/background handling.
@@ -204,7 +234,7 @@ int main(int argc, char** argv) {
             if (rejectShort && i >= config.fps && i < config.fps + 4)
                 frame.texture = unsupported;
         }
-        frame.cursorPosition.x = 80 + (i * 4) % 1600;
+        frame.cursorPosition.x = duplicates ? 80 : 80 + (i * 4) % 1600;
         if (stress) {
             // Moving high-detail texture exercises bitrate, trimming and queueing.
             static std::vector<uint32_t> noise;
@@ -240,13 +270,29 @@ int main(int argc, char** argv) {
     const auto initial = engine.stats();
     const auto initialFresh = engine.freshFrames();
     dr::FramePacer pacer;
+    auto nextCapture = start;
+    int lowest = config.fps;
     for (int i = 1; i <= config.fps * duration; ++i) {
         pacer.waitUntil(start + std::chrono::nanoseconds(i * 1000000000LL / config.fps));
         auto before = Clock::now();
+        if (pressure) {
+            const int limit = engine.captureFps();
+            lowest = std::min(lowest, limit);
+            if (!(i % config.fps))
+                std::printf("second=%d external=%.1f total=%.1f target=%d\n", i / config.fps, engine.externalGpuLoad(), engine.totalGpuLoad(), limit);
+            if (before + std::chrono::milliseconds(1) < nextCapture) continue;
+            const auto period = std::chrono::nanoseconds(1000000000LL / limit);
+            nextCapture = (before - nextCapture >= period ? before : nextCapture) + period;
+        }
         if (!idle && (!resume || i > config.fps * (duration - 3)) && !submit(i)) { std::printf("Submit failed: %s\n",qPrintable(error)); return 7; }
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now()-before).count());
         if (stress && i % (config.fps * 4) == 0) {
             const auto stats = engine.stats();
+            if (app.arguments().contains("--soak")) {
+                const bool shrink = i / (config.fps * 4) % 2;
+                engine.setBufferLimits(shrink ? 4 : 5, (shrink ? 6 : 8) * 1024 * 1024);
+                if (engine.encoderRestarts() || !stats.packetCount || stats.memoryBytes > config.memoryLimitBytes) return 28;
+            }
             std::printf("t=%d ring=%.2f MiB duration=%.2f evicted=%llu pts=%lld\n",
                 i / config.fps, stats.memoryBytes / 1048576.0, stats.durationSeconds,
                 stats.evictedPackets, stats.lastPts);
@@ -272,6 +318,15 @@ int main(int argc, char** argv) {
         std::printf("Direct D3D11=%d, busy=%llu\n", engine.gpuCandidate(), pipeline.busy());
         if (!engine.gpuCandidate()) return 15;
     }
+    if (pressure) {
+        std::printf("Minimum target=%d final=%d restarts=%llu\n", lowest, engine.captureFps(), engine.encoderRestarts());
+        if (engine.encoderRestarts() || finalStats.durationSeconds < 6.0) return 31;
+    }
+    if (dirty) {
+        std::printf("Partial frames=%llu\n", pipeline.partialFrames());
+        if (!pipeline.partialFrames()) return 29;
+    }
+    if (duplicates && engine.freshFrames() != initialFresh) return 30;
     if (pointerOnly) {
         std::printf("Cursor region copies=%llu\n", pipeline.cursorRegionCopies());
         if (!pipeline.cursorRegionCopies()) return 21;

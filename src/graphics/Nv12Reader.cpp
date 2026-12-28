@@ -49,7 +49,7 @@ HRESULT Nv12Reader::initialize(ID3D11Device* device, ID3D11DeviceContext* contex
 }
 
 std::shared_ptr<ID3D11Texture2D> Nv12Reader::convert(const CaptureFrame& frame, ID3D11Texture2D* source,
-                                                     QSize output, bool& busy, QString* error)
+                                                     QSize output, bool& busy, QString* error, bool ownedInput)
 {
     busy = false;
     auto* device = frame.device.Get();
@@ -83,12 +83,22 @@ std::shared_ptr<ID3D11Texture2D> Nv12Reader::convert(const CaptureFrame& frame, 
         if (SUCCEEDED(hr)) *slot = std::move(surface);
     }
     Ptr<ID3D11VideoProcessorInputView> input;
-    if (SUCCEEDED(hr) && !m_inputCopy) {
+    if (!ownedInput) {
+        m_composedSource = nullptr;
+        m_composedView.Reset();
+    }
+    if (SUCCEEDED(hr) && ownedInput && source == m_composedSource) {
+        input = m_composedView;
+    } else if (SUCCEEDED(hr) && !m_inputCopy) {
         // Use the DXGI frame in place. Never cache a view of a borrowed frame.
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in{};
         in.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
         auto& video = m_videoDevice;
         hr = video->CreateVideoProcessorInputView(source, m_enumerator.Get(), &in, &input);
+        if (SUCCEEDED(hr) && ownedInput) {
+            m_composedSource = source;
+            m_composedView = input;
+        }
         if (FAILED(hr)) {
             // Some drivers reject duplication textures as video inputs.
             desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -151,7 +161,7 @@ bool Nv12Reader::queue(const CaptureFrame& frame, QSize output, bool captureCurs
     return true;
 }
 
-QByteArray Nv12Reader::takeReady(QString* error)
+QByteArray Nv12Reader::takeReady(QString* error, const Upload& upload)
 {
     if (error) error->clear();
     if (!pending()) return {};
@@ -166,6 +176,10 @@ QByteArray Nv12Reader::takeReady(QString* error)
         if (error) *error = QStringLiteral("NV12 readback failed: 0x%1")
             .arg(static_cast<unsigned long>(hr), 8, 16, QLatin1Char('0'));
         *this = {};
+        return {};
+    }
+    if (cursor.image.isNull() && upload && upload(mapped.pData, mapped.RowPitch)) {
+        m_context->Unmap(staging, 0);
         return {};
     }
     const int width = m_size.width();

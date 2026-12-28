@@ -16,6 +16,7 @@ class ReplayFramePipeline {
 public:
     void beforeAcquire(ReplayEngine& engine);
     void submit(ReplayEngine& engine, const CaptureFrame& frame, bool captureCursor);
+    uint64_t partialFrames() const { return m_gpuComposer.partialFrames(); }
     uint64_t cursorRegionCopies() const { return m_gpuComposer.regionCopies(); }
     uint64_t converted() const { return m_converted; }
     uint64_t busy() const { return m_busy; }
@@ -31,7 +32,7 @@ private:
     uint64_t m_fp16Frames = 0, m_rejectedFrames = 0;
     QString m_formatError;
     bool openNvencDevice(QSize size);
-    bool uploadNv12(ReplayEngine& engine, const QByteArray& pixels);
+    bool uploadNv12(ReplayEngine& engine, const void* pixels, UINT rowPitch);
     Microsoft::WRL::ComPtr<ID3D11Device> m_uploadDevice;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_uploadContext;
     std::array<std::shared_ptr<ID3D11Texture2D>, 6> m_uploads;
@@ -41,6 +42,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Device> m_captureDevice;
     bool m_directGpu = false;
     bool m_hadCursor = false;
+    QPoint m_lastPointer;
+    qint64 m_pointerKey = 0;
+    bool m_delivered = false;
     bool m_tryNv12 = false;
     bool m_waitingForHostEncoder = false;
     uint64_t m_converted = 0, m_busy = 0, m_softwareFrames = 0;

@@ -25,7 +25,7 @@ bool ReplayFramePipeline::openNvencDevice(QSize size)
     }
 }
 
-bool ReplayFramePipeline::uploadNv12(ReplayEngine& engine, const QByteArray& pixels)
+bool ReplayFramePipeline::uploadNv12(ReplayEngine& engine, const void* pixels, UINT rowPitch)
 {
     const QSize size = engine.frameSize();
     for (auto& slot : m_uploads) {
@@ -41,7 +41,7 @@ bool ReplayFramePipeline::uploadNv12(ReplayEngine& engine, const QByteArray& pix
             if (FAILED(m_uploadDevice->CreateTexture2D(&desc, nullptr, &texture))) return false;
             slot.reset(texture, [](ID3D11Texture2D* t) { t->Release(); });
         }
-        m_uploadContext->UpdateSubresource(slot.get(), 0, nullptr, pixels.constData(), size.width(), 0);
+        m_uploadContext->UpdateSubresource(slot.get(), 0, nullptr, pixels, rowPitch, 0);
         QString error;
         if (engine.submitGpuFrame(m_uploadDevice.Get(), slot, &error)) return true;
         DR_LOG_WARN("D3D11 upload unavailable: {}", error.toStdString());
@@ -62,7 +62,17 @@ void ReplayFramePipeline::beforeAcquire(ReplayEngine& engine)
     }
     if (!m_nv12Reader.pending() || !engine.isRunning()) return;
     QString error;
-    auto pixels = m_nv12Reader.takeReady(&error);
+    auto pixels = m_nv12Reader.takeReady(&error, [this, &engine](const void* rows, UINT pitch) {
+        if (!m_uploadDevice) return false;
+        if (uploadNv12(engine, rows, pitch)) {
+            ++m_converted;
+            return true;
+        }
+        m_uploads = {};
+        m_uploadContext.Reset();
+        m_uploadDevice.Reset();
+        return false;
+    });
     if (!error.isEmpty()) {
         DR_LOG_WARN("NV12 readback disabled: {}", error.toStdString());
         m_tryNv12 = false;
@@ -73,7 +83,7 @@ void ReplayFramePipeline::beforeAcquire(ReplayEngine& engine)
     if (!pixels.isEmpty()) {
         ++m_converted;
         if (m_uploadDevice) {
-            if (uploadNv12(engine, pixels)) return;
+            if (uploadNv12(engine, pixels.constData(), engine.frameSize().width())) return;
             m_uploads = {};
             m_uploadContext.Reset();
             m_uploadDevice.Reset();
@@ -106,6 +116,7 @@ void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame
         hr = S_OK;
     }
     if (FAILED(hr)) {
+        m_delivered = false;
         ++m_rejectedFrames;
         if (m_formatError.isEmpty()) {
             m_rejectedSince = Clock::now();
@@ -121,6 +132,7 @@ void ReplayFramePipeline::submit(ReplayEngine& engine, const CaptureFrame& frame
         return submitSdr(engine, frame, captureCursor);
     CaptureFrame normalized = frame;
     normalized.hasNewImage |= changed;
+    if (changed) normalized.changedArea = {};
     if (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         normalized.texture = m_scrgb.output();
         ++m_fp16Frames;
@@ -134,9 +146,14 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
     // hidden or excluded, avoid converting the same desktop again.
     const bool visible = captureCursor && frame.cursorVisible && !frame.cursorImage.isNull();
     if (frame.hasNewImage) m_gpuComposer.invalidateBackground();
-    const bool cursorChanged = visible || m_hadCursor;
+    const QPoint pointer = QPoint(frame.cursorPosition.x, frame.cursorPosition.y) - frame.cursorHotspot;
+    const bool cursorChanged = visible != m_hadCursor
+        || (visible && (pointer != m_lastPointer || frame.cursorImage.cacheKey() != m_pointerKey));
+    if (m_delivered && !frame.hasNewImage && !cursorChanged) return;
     m_hadCursor = visible;
-    if (!frame.hasNewImage && !cursorChanged) return;
+    m_lastPointer = pointer;
+    m_pointerKey = frame.cursorImage.cacheKey();
+    m_delivered = false;
     QString error;
     if (m_captureDevice.Get() != frame.device.Get()) {
         m_captureDevice = frame.device;
@@ -148,7 +165,13 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
         DXGI_ADAPTER_DESC desc{};
         const bool known = SUCCEEDED(frame.device.As(&dxgi))
             && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
-        if (known) engine.monitorAdapter(desc.AdapterLuid);
+        if (known) {
+            // Lower only this capture device's scheduling priority. A driver
+            // that does not support the hint keeps its default scheduling.
+            if (FAILED(dxgi->SetGPUThreadPriority(-1)))
+                DR_LOG_INFO("GPU scheduling priority hint unavailable");
+            engine.monitorAdapter(desc.AdapterLuid);
+        }
         const auto encoder = engine.encoderName();
         const bool nvenc = encoder.endsWith("_nvenc");
         m_directGpu = !m_uploadDevice && known && engine.gpuCandidate()
@@ -187,16 +210,22 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
             if (busy) { ++m_busy; return; }
             source = composed.get();
         }
-        auto surface = source ? m_nv12Reader.convert(frame, source, targetSize, busy, &error) : nullptr;
+        auto surface = source ? m_nv12Reader.convert(frame, source, targetSize, busy, &error, bool(composed)) : nullptr;
         if (busy) { ++m_busy; return; }
-        if (surface && engine.submitGpuFrame(frame.device.Get(), surface, &error)) return;
+        if (surface && engine.submitGpuFrame(frame.device.Get(), surface, &error)) {
+            m_delivered = true;
+            return;
+        }
         m_directGpu = false;
         m_tryNv12 = engine.acceptsNv12();
         m_waitingForHostEncoder = !m_tryNv12 && engine.gpuCandidate();
         DR_LOG_WARN("Direct GPU encoding unavailable: {}", error.toStdString());
     }
     if (m_tryNv12) {
-        if (m_nv12Reader.queue(frame, targetSize, captureCursor, &error)) return;
+        if (m_nv12Reader.queue(frame, targetSize, captureCursor, &error)) {
+            m_delivered = true;
+            return;
+        }
         m_tryNv12 = false;
         m_uploads = {};
         m_uploadContext.Reset();
@@ -221,6 +250,7 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
     }
     ++m_softwareFrames;
     engine.submitFrame(image);
+    m_delivered = true;
 }
 
 } // namespace dr
