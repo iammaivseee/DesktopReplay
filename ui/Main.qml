@@ -1470,7 +1470,7 @@ ApplicationWindow {
                     }
                     function report(ok,msg) { success = ok; feedback = msg }
                     function project(save) {
-                        const ok = save ? editor.save() : editor.load()
+                        const ok = save ? editor.save() : (editor.load() || (!editor.dirty && editor.locateProject()))
                         report(ok,save ? (ok ? qsTr("Project saved beside the recording") : qsTr("Cannot save the project"))
                                        : (ok ? qsTr("Project opened") : qsTr("No matching project for this recording")))
                         return ok
@@ -2342,6 +2342,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 text: editClip.remove ? qsTr("Move %1 to the Recycle Bin?").arg(editClip.original)
+                                    + (gallery.selected && gallery.selected.hasProject ? "\n"+qsTr("The project stays in this folder. Restore the video with its original name to reopen it.") : "")
                                     : qsTr("New name without extension")
                                 color: window.t.textPrimary
                                 wrapMode: Text.WrapAnywhere
@@ -3126,6 +3127,7 @@ ApplicationWindow {
                                 onClicked: { app.copyDiagnostics(); toast.show(qsTr("Report copied"), true) }
                             }
                         }
+                        SettingRow { title: qsTr("Global / active profile"); value: app.videoFps + " / " + (app.replayActive ? app.recordingStats.activeFps + " FPS" : "—") }
                         SettingRow { title: qsTr("Encoding speed"); value: app.replayActive ? app.recordingStats.encoded.toFixed(1) + " FPS" : "—" }
                         SettingRow { title: qsTr("Recording limit"); value: !app.replayActive ? "—" : app.recordingStats.idle ? qsTr("Idle") : app.recordingStats.target + " FPS" }
                         SettingRow { title: qsTr("Display GPU (3D)"); visible: app.recordingStats.total >= 0; value: app.recordingStats.total.toFixed(1) + " %" }

@@ -94,9 +94,11 @@ public:
     // encoding can never grow memory without bound.
     void submitFrame(const QImage& frame);
     bool gpuCandidate() const;
+    int configuredFps() const { return m_config.fps; }
+    bool queueLimited() const { return m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed); }
     int captureFps() const {
         return LoadHysteresis::fps(m_config.fps, m_gpuLoad.level(),
-            m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed));
+            queueLimited());
     }
     void reportCapturePressure(bool busy);
     void failCapture(const QString& reason);

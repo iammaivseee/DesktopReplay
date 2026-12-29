@@ -156,6 +156,7 @@ void ReplayLibrary::refresh()
             m_files.insert(file.fileName(), file);
             m_clips.append(QVariantMap{
                 {"name", file.fileName()}, {"base", file.completeBaseName()},
+                {"hasProject", QFileInfo::exists(file.absoluteFilePath()+".desktopreplay.json")},
                 {"url", QUrl::fromLocalFile(file.absoluteFilePath())},
                 {"size", locale.formattedDataSize(file.size(), 1)},
                 {"date", time.toString("dd.MM.yyyy  HH:mm")}});
@@ -191,10 +192,11 @@ bool ReplayLibrary::renameClip(const QString& name, const QString& base)
         return reject(tr("Enter a valid Windows file name without the extension."));
     const auto target = QDir(m_root).filePath(base + "." + QFileInfo(path).suffix());
     if (target == path) return true;
-    if (QFileInfo::exists(target) || QFileInfo::exists(target + ".part") || !QFile::rename(path, target))
-        return reject(tr("Cannot rename this file. Check its name and close other players."));
+    bool retained = false;
+    if (QFileInfo::exists(target + ".part") || !Timeline::renameSource(path,target,retained))
+        return reject(tr("Cannot rename the recording and project. Check for name conflicts, invalid projects or open files."));
     refresh();
-    emit notice(tr("File renamed"), true);
+    emit notice(retained ? tr("Renamed. The old project copy is still in the folder.") : tr("File renamed"), true);
     return true;
 }
 

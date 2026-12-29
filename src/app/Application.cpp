@@ -1081,6 +1081,7 @@ QVariantMap Application::recordingStats() const
     if (m_replay) {
         return {{"talking", m_replay->talkActive()}, {"limitMiB", int(m_replay->effectiveLimit() >> 20)},
                 {"total", m_replay->totalGpuLoad()}, {"load", m_replay->externalGpuLoad()}, {"target", m_replay->captureFps()},
+                {"activeFps",m_replay->configuredFps()}, {"queueLimited",m_replay->queueLimited()},
                 {"encoded", m_encodedFps}, {"idle", m_replay->idle()},
                 {"busy", qulonglong(m_replay->busyFrames())},
                 {"superseded", qulonglong(m_replay->supersededFrames())},
@@ -1088,7 +1089,7 @@ QVariantMap Application::recordingStats() const
     }
 #endif
     return {{"talking", false}, {"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
-            {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
+            {"activeFps",0}, {"queueLimited",false}, {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
 }
 
 void Application::sessionLocked(bool locked)

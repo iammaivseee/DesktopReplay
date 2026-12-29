@@ -43,7 +43,7 @@ ctest --test-dir out/build/release --output-on-failure
 
 ## Документация
 
-- [План 1.5.1–1.8.0 и история реализованных этапов](docs/ROADMAP.md)
+- [План 1.8.1–2.0.0 и история реализованных этапов](docs/ROADMAP.md)
 
 - [Состояние версий, проверки и дальнейшие задачи](SPECIFICATION_ADDENDUM.md)
 - [Руководство пользователя](docs/USER_GUIDE.md)

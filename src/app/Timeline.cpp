@@ -3,6 +3,9 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QFileDialog>
+#include <QTemporaryFile>
+#include <QDir>
 #include <QTimer>
 #include <QtEndian>
 #include <algorithm>
@@ -169,11 +172,91 @@ QVariantMap Timeline::identity() const
             {"modified", m_file.lastModified().toMSecsSinceEpoch()}, {"duration", m_duration}, {"tracks", m_count}};
 }
 
+namespace {
+const QString projectSuffix = QStringLiteral(".desktopreplay.json");
+QByteArray projectBytes(const QString& path)
+{
+    QFile f(path);
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink() || info.isJunction() || !f.open(QIODevice::ReadOnly)
+        || f.size()>262144) return {};
+    return f.read(262144);
+}
+
+bool publishProject(const QString& target, const QByteArray& data)
+{
+    QTemporaryFile temp(target + ".XXXXXX");
+    if (data.isEmpty() || data.size()>262144 || !temp.open()
+        || temp.write(data)!=data.size() || !temp.flush()) return false;
+    temp.close();
+    if (!temp.rename(target)) return false; // never replace an existing project
+    temp.setAutoRemove(false);
+    return true;
+}
+}
+
+bool Timeline::renameSource(const QString& path, const QString& target, bool& retained)
+{
+    retained = false;
+    const auto oldProject = path+projectSuffix, newProject = target+projectSuffix;
+    if (QFileInfo::exists(target) || QFileInfo(target).isSymLink()
+        || QFileInfo::exists(newProject) || QFileInfo(newProject).isSymLink()) return false;
+    if (!QFileInfo::exists(oldProject) && !QFileInfo(oldProject).isSymLink())
+        return QFile::rename(path,target);
+    const auto original = projectBytes(oldProject);
+    auto doc = QJsonDocument::fromJson(original).toVariant().toMap();
+    auto source = doc["source"].toMap();
+    Timeline check;
+    check.m_file = QFileInfo(path);
+    check.m_duration = source["duration"].toInt();
+    check.m_count = source["tracks"].toInt();
+    if (check.m_duration<1 || check.m_duration>86400000 || check.m_count<0 || check.m_count>8
+        || source!=check.identity() || !check.valid(doc["edit"].toMap())) return false;
+    source["name"] = QFileInfo(target).fileName();
+    doc["source"] = source;
+    const auto staged = QJsonDocument::fromVariant(doc).toJson();
+    // Publish the new metadata first. Even an interruption between operations
+    // leaves a matching project beside the only existing video.
+    if (!publishProject(newProject,staged)) return false;
+    if (projectBytes(oldProject)!=original || !check.current() || !QFile::rename(path,target)) {
+        if (projectBytes(newProject)==staged) QFile::remove(newProject);
+        return false;
+    }
+    retained = projectBytes(oldProject)!=original || !QFile::remove(oldProject);
+    return true;
+}
+
+bool Timeline::locateProject()
+{
+    const auto path = QFileDialog::getOpenFileName(nullptr,tr("Locate project"),m_file.absolutePath(),
+                                                   "DesktopReplay (*.desktopreplay.json)");
+    return !path.isEmpty() && relink(path);
+}
+
+bool Timeline::relink(const QString& path)
+{
+    if (!current() || dirty() || !path.endsWith(projectSuffix,Qt::CaseInsensitive)) return false;
+    auto doc = QJsonDocument::fromJson(projectBytes(path)).toVariant().toMap();
+    auto source = doc["source"].toMap();
+    source["name"] = m_file.fileName();
+    const auto next = doc["edit"].toMap();
+    if (source!=identity() || !valid(next)) return false;
+    doc["source"] = source;
+    if (!publishProject(m_file.absoluteFilePath()+projectSuffix,QJsonDocument::fromVariant(doc).toJson())) return false;
+    m_saved = next;
+    if (!push(next)) emit changed();
+    return true;
+}
+
 bool Timeline::save()
 {
     if (!current()) return false;
     const auto path = m_file.absoluteFilePath() + ".desktopreplay.json";
     if (QFileInfo(path).isSymLink()) return false;
+    if (QFileInfo::exists(path)) {
+        const auto existing = QJsonDocument::fromJson(projectBytes(path)).toVariant().toMap();
+        if (existing["source"].toMap()!=identity() || !valid(existing["edit"].toMap())) return false;
+    }
     QSaveFile f(path);
     const auto data = QJsonDocument::fromVariant(QVariantMap{{"source", identity()}, {"edit", state()}}).toJson();
     if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) return false;

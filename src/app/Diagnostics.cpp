@@ -15,7 +15,8 @@ QString Application::recordingSummary() const
     const auto stats = recordingStats();
     QStringList reasons;
     if (stats["idle"].toBool()) reasons << tr("Static scene. Repeated frames are skipped.");
-    else if (stats["target"].toInt()>0 && stats["target"].toInt()<videoFps())
+    else if (stats["queueLimited"].toBool()) reasons << tr("Capture slowed while waiting for a free surface.");
+    else if (stats["target"].toInt()>0 && stats["target"].toInt()<stats["activeFps"].toInt())
         reasons << tr("The adaptive profile reduced the frame rate under GPU load.");
     if (stats["busy"].toULongLong()) reasons << tr("The GPU queue filled during this session.");
     if (stats["superseded"].toULongLong()) reasons << tr("New frames replaced frames waiting for encoding.");
@@ -36,11 +37,12 @@ QString Application::diagnosticReport() const
                        {"systemActive",audioActive()}, {"micEnabled",microphoneEnabled()},
                        {"micActive",microphoneActive()}, {"merged",mergeAudio()},
                        {"pushToTalk",m_settings.settings().audio.talkKeyIndex>0}, {"exports",replayPendingExports()}};
-    for (const auto* key : {"busy","superseded","restarts","target","limitMiB"})
+    for (const auto* key : {"busy","superseded","restarts","target","activeFps","limitMiB"})
         report.insert(key,stats.value(key).toLongLong());
     for (const auto* key : {"encoded","load","total"})
         report.insert(key,qRound(stats.value(key).toDouble()*10)/10.0);
     report.insert("idle",stats["idle"].toBool());
+    report.insert("queueLimited",stats["queueLimited"].toBool());
     return QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Indented));
 }
 

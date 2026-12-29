@@ -222,7 +222,10 @@ TEST(ReplayEncoderChoice, TemporaryPressureHalvesCaptureThenRecovers)
     EXPECT_EQ(engine.captureFps(), 60);
     for (int i = 0; i < 3; ++i) engine.reportCapturePressure(true);
     EXPECT_EQ(engine.captureFps(), 30);
+    EXPECT_EQ(engine.configuredFps(), 60);
+    EXPECT_TRUE(engine.queueLimited());
     QThread::msleep(1550);
+    EXPECT_FALSE(engine.queueLimited());
     EXPECT_EQ(engine.captureFps(), 60);
     engine.stop();
 }

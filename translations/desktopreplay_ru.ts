@@ -2,6 +2,8 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Global / active profile</source><translation>Глобальная частота / профиль</translation></message>
+        <message><source>The project stays in this folder. Restore the video with its original name to reopen it.</source><translation>Проект останется в папке. Чтобы открыть его снова, восстановите видео с прежним именем.</translation></message>
         <message><source>Active</source><translation>Активен</translation></message>
         <message><source>Replay memory</source><translation>Память буфера</translation></message>
         <message><source>Anonymous report</source><translation>Обезличенный отчёт</translation></message>
@@ -1001,6 +1003,7 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Capture slowed while waiting for a free surface.</source><translation>Захват замедлен в ожидании свободной поверхности GPU.</translation></message>
         <message><source>Recording is stopped.</source><translation>Запись остановлена.</translation></message>
         <message><source>Static scene. Repeated frames are skipped.</source><translation>Статичная сцена. Повторяющиеся кадры пропускаются.</translation></message>
         <message><source>The adaptive profile reduced the frame rate under GPU load.</source><translation>Адаптивный профиль снизил частоту кадров из-за нагрузки на видеокарту.</translation></message>
@@ -1214,6 +1217,7 @@
     </context>
     <context>
         <name>dr::Timeline</name>
+        <message><source>Locate project</source><translation>Найти проект</translation></message>
         <message><source>Cannot create a temporary file. Check folder permissions and free space.</source><translation>Не удалось создать временный файл. Проверьте права на запись в папку и свободное место.</translation></message>
         <message><source>Not enough space for export and the disk reserve. Free up space and try again.</source><translation>Для экспорта не хватает места с учётом резерва диска. Освободите место и повторите попытку.</translation></message>
         <message><source>The source changed. Reopen the recording before exporting.</source><translation>Исходный файл изменился. Откройте запись заново перед экспортом.</translation></message>
@@ -1223,6 +1227,8 @@
     </context>
     <context>
         <name>dr::ReplayLibrary</name>
+        <message><source>Cannot rename the recording and project. Check for name conflicts, invalid projects or open files.</source><translation>Не удалось переименовать запись и проект. Проверьте занятые имена, целостность проекта и открытые файлы.</translation></message>
+        <message><source>Renamed. The old project copy is still in the folder.</source><translation>Запись переименована. В папке осталась копия проекта со старым именем.</translation></message>
         <message><source>Not enough space for the copy and the disk reserve. Free up space and try again.</source><translation>Для копии не хватает места с учётом резерва диска. Освободите место и повторите попытку.</translation></message>
         <message><source>The file changed or is busy. Refresh the list.</source><translation>Файл изменился или занят. Обновите список.</translation></message>
         <message><source>Enter a valid Windows file name without the extension.</source><translation>Введите допустимое для Windows имя файла без расширения.</translation></message>

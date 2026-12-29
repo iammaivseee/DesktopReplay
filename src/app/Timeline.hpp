@@ -39,6 +39,9 @@ public:
     Q_INVOKABLE void cancel();
     Q_INVOKABLE bool save();
     Q_INVOKABLE bool load();
+    Q_INVOKABLE bool locateProject();
+    bool relink(const QString& path);
+    static bool renameSource(const QString& path, const QString& target, bool& retained);
     QVariantMap state() const { return m_history.value(m_index); }
     int duration() const { return m_duration; }
     int length() const;

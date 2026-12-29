@@ -1,5 +1,6 @@
 #pragma once
 #include "app/Timeline.hpp"
+#include "app/ReplayLibrary.hpp"
 #include <QTemporaryDir>
 #include <QCryptographicHash>
 #include <QDir>
@@ -27,6 +28,46 @@ inline int montage(bool stress)
                   "-threads:v","3","-g","60","-c:a","aac",src});
     if (QFileInfo(src).size() < 10240) return 2;
     if (!stress) {
+        for (const QString ext : {".mp4",".mkv"}) {
+            QTemporaryDir work;
+            if (!work.isValid()) return 30;
+            const auto before=work.filePath("Клип"+ext), after=work.filePath("Матч"+ext);
+            const QString suffix=".desktopreplay.json";
+            run("ffmpeg",{"-v","error","-nostdin","-i",src,"-map","0","-c","copy",before});
+            auto hash=[](QString file) {
+                QFile f(file);
+                QCryptographicHash sha(QCryptographicHash::Sha256);
+                return f.open(QIODevice::ReadOnly) && sha.addData(&f) ? sha.result() : QByteArray();
+            };
+            const auto original=hash(before);
+            dr::ReplayLibrary library;
+            library.setDirectory(work.path());
+            library.refresh();
+            dr::Timeline project;
+            if (original.isEmpty() || !project.open(before,24000,2,0) || !project.cut(-1,500,2000)) return 31;
+            project.audio(1,175,false);
+            const auto state=project.state();
+            if (!project.save()) return 32;
+            project.close();
+            if (!library.renameClip("Клип"+ext,"Матч")) return 33;
+            if (!project.open(after,24000,2,0) || !project.load() || project.state()!=state
+                || hash(after)!=original || QFileInfo::exists(before+suffix)) {
+                std::fprintf(stderr,"Project did not follow renamed video %s\n",qPrintable(ext));
+                return 34;
+            }
+            project.close();
+            QFile collision(before+suffix);
+            if (!collision.open(QIODevice::NewOnly|QIODevice::WriteOnly) || collision.write("foreign")!=7) return 35;
+            collision.close();
+            const auto prior=hash(before+suffix);
+            if (library.renameClip("Матч"+ext,"Клип") || hash(before+suffix)!=prior
+                || hash(after)!=original || !QFileInfo::exists(after+suffix)) return 36;
+            if (!QFile::rename(after,before) || !project.open(before,24000,2,0)
+                || project.relink(after+suffix) || project.save() || hash(before+suffix)!=prior) return 37;
+            if (!collision.remove() || !project.relink(after+suffix) || !project.load()
+                || project.state()!=state || !QFileInfo::exists(after+suffix)) return 38;
+            std::printf("Rename, conflict, relink OK %s\n",qPrintable(ext));
+        }
         const auto fingerprint = [&] {
             QFile f(src);
             QCryptographicHash hash(QCryptographicHash::Sha256);
