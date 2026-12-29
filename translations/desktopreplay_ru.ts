@@ -2,6 +2,12 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Favorites</source><translation>Избранное</translation></message>
+        <message><source>Mark moment</source><translation>Отметить момент</translation></message>
+        <message><source>Optional shortcut. Marks stay in the buffer until you save the replay or the buffer rolls over.</source><translation>Необязательная клавиша. Чтобы оставить метку, сохраните повтор до вытеснения из буфера.</translation></message>
+        <message><source>Moment marked in memory. Save a replay to keep it.</source><translation>Метка в памяти. Сохраните повтор, чтобы оставить её.</translation></message>
+        <message><source>No frames to mark yet.</source><translation>В буфере пока нет кадров.</translation></message>
+        <message><source>Include last marker (%1 s)</source><translation>Включить последнюю метку (%1 с)</translation></message>
         <message><source>Game audio</source><translation>Звук игры</translation></message>
         <message><source>Voice chat</source><translation>Голосовой чат</translation></message>
         <message><source>Select a separate application. Disable audio merging in Audio to save separate tracks.</source><translation>Выберите отдельное приложение. Для раздельных дорожек выключите объединение в разделе «Звук».</translation></message>
@@ -1019,6 +1025,8 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Choose a different shortcut for markers.</source><translation>Выберите другую комбинацию для меток.</translation></message>
+        <message><source>Global shortcuts are active.</source><translation>Глобальные комбинации активны.</translation></message>
         <message><source>Voice chat unavailable. Select the app again in Video.</source><translation>Чат недоступен. Заново выберите приложение в разделе «Видео».</translation></message>
         <message><source>Choose independent game and voice chat applications in Video.</source><translation>Выберите независимые приложения игры и чата в разделе «Видео».</translation></message>
         <message><source>Low memory. Choose a shorter replay or wait for the current save to finish.</source><translation>Мало памяти. Выберите повтор покороче или дождитесь окончания сохранения.</translation></message>

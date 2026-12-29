@@ -21,6 +21,7 @@ namespace dr {
 // the data alive even after the ring buffer evicts it.
 struct ReplayExportJob {
     quint64 id = 0;
+    std::vector<int> markers; // milliseconds relative to the actual first frame
     std::vector<ReplayPacketPtr> packets;
     VideoStreamInfo streamInfo;
     std::vector<ReplayPacketPtr> audioPackets;

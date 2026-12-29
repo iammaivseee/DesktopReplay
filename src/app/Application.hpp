@@ -117,6 +117,8 @@ class Application : public QObject {
     Q_PROPERTY(int instantSaveSeconds READ instantSaveSeconds NOTIFY instantSaveSecondsChanged)
     Q_PROPERTY(int lastReplayDuration READ lastReplayDuration NOTIFY lastReplayDurationChanged)
     Q_PROPERTY(bool rememberLastDuration READ rememberLastDuration CONSTANT)
+    Q_PROPERTY(QString markerHotkey READ markerHotkey NOTIFY hotkeySettingsChanged)
+    Q_PROPERTY(int markedSeconds READ markedSeconds NOTIFY selectiveSaveChanged)
     Q_PROPERTY(QString instantSaveHotkey READ instantSaveHotkey NOTIFY hotkeySettingsChanged)
     Q_PROPERTY(QString selectiveSaveHotkey READ selectiveSaveHotkey NOTIFY hotkeySettingsChanged)
     Q_PROPERTY(QString hotkeyStatus READ hotkeyStatus NOTIFY hotkeySettingsChanged)
@@ -236,12 +238,15 @@ public:
     Q_INVOKABLE void excludeWindowFromCapture(QWindow* window) const;
     bool closeToTray() const;
     bool startMinimized() const;
+    QString markerHotkey() const { return m_settings.settings().hotkeys.marker; }
+    int markedSeconds() const;
+    Q_INVOKABLE void markMoment();
     QString instantSaveHotkey() const { return m_settings.settings().hotkeys.instantSave; }
     QString selectiveSaveHotkey() const { return m_settings.settings().hotkeys.selectiveSave; }
     QString hotkeyStatus() const { return m_hotkeyStatus; }
     bool instantHotkeyActive() const;
     bool selectiveHotkeyActive() const;
-    Q_INVOKABLE bool applyHotkeys(const QString& instant, const QString& selective);
+    Q_INVOKABLE bool applyHotkeys(const QString& instant, const QString& selective, const QString& marker = QString());
 
     Q_INVOKABLE void setTheme(const QString& mode);
     Q_INVOKABLE bool saveReplay(double seconds);
@@ -298,6 +303,7 @@ signals:
     void meterChanged();
     void audioWarningChanged();
     void hotkeySettingsChanged();
+    void markerNotice(bool ok);
     // Emitted for every save attempt so the shell can show a toast even when
     // the save fails before any file is created.
     void replaySaveFinished(bool success, const QString& message, const QString& path);

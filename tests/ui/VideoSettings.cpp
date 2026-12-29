@@ -87,6 +87,45 @@ struct TestApplication final : dr::Application {
 int main(int argc, char** argv)
 {
     QApplication qt(argc, argv);
+    if (qt.arguments().contains("--gallery-bench")) {
+        QTemporaryDir tmp, empty;
+        CHECK_UI(tmp.isValid() && empty.isValid());
+        int created = 0;
+        for (int count : {1000, 10000}) {
+            for (; created < count; ++created) {
+                QFile f(tmp.filePath(QString("Test_%1.mp4").arg(created, 5, 10, QChar('0'))));
+                CHECK_UI(f.open(QIODevice::NewOnly | QIODevice::WriteOnly) && f.write("a") == 1);
+            }
+            dr::ReplayLibrary gallery;
+            gallery.setDirectory(tmp.path());
+            QElapsedTimer clock;
+            clock.start();
+            gallery.refresh();
+            const auto response = clock.elapsed();
+            while (gallery.clips().isEmpty() && clock.elapsed() < 5000) {
+                qt.processEvents();
+                QThread::msleep(1);
+            }
+            const auto first = clock.elapsed();
+            while (gallery.clips().size() < count && clock.elapsed() < 20000) {
+                qt.processEvents();
+                QThread::msleep(2);
+            }
+            CHECK_UI(gallery.clips().size() == count);
+            const auto full = clock.restart();
+            const auto found = gallery.search("00999", false, 100).size();
+            CHECK_UI(found == 1);
+            std::printf("gallery=%d return=%lld first=%lld full=%lld search=%lld ms\n",
+                        count, response, first, full, clock.elapsed());
+            gallery.refresh();
+            gallery.setDirectory(empty.path());
+            gallery.refresh();
+            qt.processEvents();
+            CHECK_UI(gallery.clips().isEmpty());
+        }
+        return 0;
+    }
+
 #ifdef DR_HAS_ENCODING
     if (qt.arguments().contains("--early-save")) return fixture::earlySave();
     if (qt.arguments().contains("--audio-recovery")) return fixture::recordingRecovery();

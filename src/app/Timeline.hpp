@@ -20,6 +20,7 @@ class Timeline final : public QObject {
     Q_PROPERTY(int progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(double estimate READ estimate NOTIFY changed)
     Q_PROPERTY(QString strip READ strip NOTIFY scanned)
+    Q_PROPERTY(QVariantList markers READ markers NOTIFY scanned)
     Q_PROPERTY(QVariantList waves READ waves NOTIFY scanned)
     Q_PROPERTY(QStringList names READ names NOTIFY scanned)
 public:
@@ -43,6 +44,7 @@ public:
     Q_INVOKABLE bool locateProject();
     bool relink(const QString& path);
     static bool renameSource(const QString& path, const QString& target, bool& retained);
+    QVariantList markers() const { return m_markers; }
     QVariantMap state() const { return m_history.value(m_index); }
     int duration() const { return m_duration; }
     int length() const;
@@ -77,7 +79,7 @@ private:
     QVariantMap m_saved;
     QProcess* m_scan = nullptr;
     QString m_strip;
-    QVariantList m_waves;
+    QVariantList m_waves, m_markers;
     QStringList m_names;
 };
 }

@@ -255,6 +255,7 @@ QJsonObject settingsToJson(const AppSettings& settings)
     root.insert(QStringLiteral("replayBuffer"), replayBuffer);
 
     QJsonObject hotkeys;
+    hotkeys.insert("marker", settings.hotkeys.marker);
     hotkeys.insert(QStringLiteral("instantSave"), settings.hotkeys.instantSave);
     hotkeys.insert(QStringLiteral("selectiveSave"), settings.hotkeys.selectiveSave);
     root.insert(QStringLiteral("hotkeys"), hotkeys);
@@ -375,6 +376,7 @@ AppSettings settingsFromJson(const QJsonObject& root, QStringList* warnings)
         readInt(replayBuffer, QLatin1StringView("gopSeconds"), settings.replayBuffer.gopSeconds);
 
     const QJsonObject hotkeys = readObject(root, QLatin1StringView("hotkeys"));
+    settings.hotkeys.marker = hotkeys.value("marker").toString();
     settings.hotkeys.instantSave = readString(hotkeys, QLatin1StringView("instantSave"), settings.hotkeys.instantSave);
     settings.hotkeys.selectiveSave =
         readString(hotkeys, QLatin1StringView("selectiveSave"), settings.hotkeys.selectiveSave);

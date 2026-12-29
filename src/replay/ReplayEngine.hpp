@@ -148,6 +148,8 @@ public:
     uint64_t freshFrames() const { return m_freshFrames.load(std::memory_order_relaxed); }
     bool audioActive() const;
     bool chatActive() const;
+    bool markMoment();
+    std::vector<int> markersFor(const std::vector<ReplayPacketPtr>& packets) const;
     QString audioDeviceName() const;
     float gameLevel() const { return m_gameLevel.exchange(0.f); }
     float chatLevel() const { return m_chatLevel.exchange(0.f); }
@@ -216,6 +218,7 @@ private:
     QString m_lastError;
 
     std::mutex m_exportMutex;
+    std::vector<int64_t> m_marks; // control thread only, in video ticks
     std::thread m_thread;
     std::atomic<bool> m_running{false};
     std::atomic<uint64_t> m_freshFrames{0};

@@ -54,6 +54,8 @@ ReplayExportJob selectFrozenReplay(const ReplayExportJob& snapshot, double secon
     const AVRational audioTime{snapshot.audioInfo.timeBaseNum, snapshot.audioInfo.timeBaseDen};
     const int64_t deltaPts = result.packets.front()->packet->pts
         - snapshot.packets.front()->packet->pts;
+    const auto offset = av_rescale_q_rnd(deltaPts, AVRational{video.timeBaseNum, video.timeBaseDen}, AVRational{1,1000}, AV_ROUND_UP);
+    for (const int ms : snapshot.markers) if (ms >= offset) result.markers.push_back(int(ms - offset));
     result.audioStartPts += av_rescale_q(deltaPts,
         AVRational{video.timeBaseNum, video.timeBaseDen}, audioTime);
     const int64_t audioEnd = result.audioStartPts + av_rescale_q(

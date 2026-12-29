@@ -58,7 +58,7 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
                     const AudioStreamInfo& audioInfo, int64_t audioStartPts,
                     const QString& outputPath, const QString& formatName, QString* error,
                     const std::vector<ReplayPacketPtr>& micPackets,
-                    const std::vector<ReplayPacketPtr>& chatPackets)
+                    const std::vector<ReplayPacketPtr>& chatPackets, const std::vector<int>& markers)
 {
     if (error != nullptr) {
         error->clear();
@@ -177,6 +177,11 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
         }
     }
 
+    if (!markers.empty()) {
+        QByteArray data("DesktopReplay/1");
+        for (int ms : markers) data += ',' + QByteArray::number(ms);
+        av_dict_set(&format->metadata, "comment", data.constData(), 0);
+    }
     if (!(format->oformat->flags & AVFMT_NOFILE)) {
         result = avio_open(&format->pb, path.constData(), AVIO_FLAG_WRITE);
         if (result < 0) {

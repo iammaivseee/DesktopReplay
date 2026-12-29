@@ -289,6 +289,7 @@ inline int recordingModes(bool chat = false)
                 engine.submitFrame(frame);
             }
             for (auto* input : inputs) input->tick();
+            if (chat && (i == 110 || i == 200) && !engine.markMoment()) return 24;
             const auto left = (i+1)*10-clock.elapsed();
             if (left>0) QThread::msleep(static_cast<unsigned long>(left));
         }
@@ -300,6 +301,8 @@ inline int recordingModes(bool chat = false)
         }
         if (job.audioPackets.empty() || merge != job.micPackets.empty()) return 5;
         if (chat && merge != job.chatPackets.empty()) return 21;
+        job.markers = engine.markersFor(job.packets);
+        if (chat && job.markers.size() != 2) return 25;
         frozen.emplace_back(std::move(job));
     }
     if (inputs.size()!=(chat ? 3 : 2) || inputs[0]->starts!=1 || inputs[1]->starts!=1) return 6;
@@ -313,7 +316,16 @@ inline int recordingModes(bool chat = false)
                 systemOnly ? dr::ReplayAudioChoice::SystemOnly : dr::ReplayAudioChoice::Both);
             const auto path = tmp.filePath(QString::number(++index)+(mode ? ".mkv" : ".mp4"));
             if (!dr::exportSnapshot(cut.packets,cut.streamInfo,cut.audioPackets,cut.audioInfo,cut.audioStartPts,
-                path,mode ? "matroska" : "mp4",&error,cut.micPackets,cut.chatPackets)) return 7;
+                path,mode ? "matroska" : "mp4",&error,cut.micPackets,cut.chatPackets,cut.markers)) return 7;
+            if (chat) {
+                QProcess probe;
+                probe.start(QCoreApplication::applicationDirPath()+"/ffprobe.exe",
+                    {"-v","error","-show_entries","format_tags=comment","-of","json",path});
+                if (!probe.waitForFinished(5000) || cut.markers.empty()) return 26;
+                QByteArray expected("DesktopReplay/1");
+                for (int ms : cut.markers) expected += ',' + QByteArray::number(ms);
+                if (!probe.readAllStandardOutput().contains(expected)) return 27;
+            }
             const auto main = decode(path,0);
             const auto extra = decode(path,chat ? 2 : 1);
             if (chat) {

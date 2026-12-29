@@ -196,7 +196,7 @@ bool Application::initialize()
             saveReplay(m_settings.settings().instantSave.durationSeconds);
         } else if (id == 2) {
             requestSelectiveSave();
-        }
+        } else if (id == 3) markMoment();
     });
 
     registerHotkeys(settings.hotkeys, true);
@@ -270,23 +270,49 @@ bool Application::registerHotkeys(const HotkeySettings& hotkeys, bool allowFallb
     if (!m_hotkeys->lastError().isEmpty()) messages.append(m_hotkeys->lastError());
     const bool selective = m_hotkeys->registerHotkey(2, hotkeys.selectiveSave, allowFallback);
     if (!m_hotkeys->lastError().isEmpty()) messages.append(m_hotkeys->lastError());
-    m_hotkeyStatus = messages.isEmpty() ? tr("Both global shortcuts are active.") : messages.join('\n');
+    const bool marked = hotkeys.marker.isEmpty() || m_hotkeys->registerHotkey(3, hotkeys.marker, allowFallback);
+    if (!hotkeys.marker.isEmpty() && !m_hotkeys->lastError().isEmpty()) messages.append(m_hotkeys->lastError());
+    m_hotkeyStatus = messages.isEmpty() ? tr("Global shortcuts are active.") : messages.join('\n');
     DR_LOG_INFO("Hotkeys: {}", m_hotkeyStatus.toStdString());
     emit hotkeySettingsChanged();
-    return instant && selective;
+    return instant && selective && marked;
 }
 
-bool Application::applyHotkeys(const QString& instant, const QString& selective)
+void Application::markMoment()
+{
+#ifdef DR_HAS_ENCODING
+    emit markerNotice(m_replay && m_replay->markMoment());
+#else
+    emit markerNotice(false);
+#endif
+}
+
+int Application::markedSeconds() const
+{
+#ifdef DR_HAS_ENCODING
+    if (m_selection && !m_selection->markers.empty())
+        return int(std::ceil(frozenReplayDuration(*m_selection) - m_selection->markers.back()/1000.0)) + 5;
+#endif
+    return 0;
+}
+
+bool Application::applyHotkeys(const QString& instant, const QString& selective, const QString& marker)
 {
     const QString first = GlobalHotkey::normalizedSequence(instant);
     const QString second = GlobalHotkey::normalizedSequence(selective);
+    const QString third = GlobalHotkey::normalizedSequence(marker.trimmed());
+    if (!marker.trimmed().isEmpty() && (third.isEmpty() || third == first || third == second)) {
+        m_hotkeyStatus = tr("Choose a different shortcut for markers.");
+        emit hotkeySettingsChanged();
+        return false;
+    }
     if (first.isEmpty() || second.isEmpty() || first == second) {
         m_hotkeyStatus = tr("Enter two different shortcuts with Ctrl, Alt, Shift or Win and a letter, digit, function or navigation key.");
         emit hotkeySettingsChanged();
         return false;
     }
     const AppSettings previous = m_settings.settings();
-    HotkeySettings candidate{first, second};
+    HotkeySettings candidate{first, second, third};
     if (!registerHotkeys(candidate, false)) {
         const QString failure = m_hotkeyStatus;
         registerHotkeys(previous.hotkeys, true);
@@ -983,6 +1009,7 @@ void Application::requestSelectiveSave()
         return;
     }
     // createSnapshotWithAudio already bounds both tracks to the video endpoint.
+    snapshot->markers = m_replay->markersFor(snapshot->packets);
     m_selectionHasMicrophone = m_replay->recordedMicrophone();
     m_selectionHasSystem = m_replay->recordedSystemAudio();
     m_selectionAudioMerged = m_selectionHasMicrophone && m_selectionHasSystem
@@ -1339,6 +1366,7 @@ bool Application::saveReplay(double seconds)
     job.packets = std::move(packets);
     job.streamInfo = streamInfo;
     job.audioPackets = std::move(audioPackets);
+    job.markers = m_replay->markersFor(job.packets);
     job.micPackets = std::move(micPackets);
     job.chatPackets = std::move(chatPackets);
     job.audioInfo = audioInfo;

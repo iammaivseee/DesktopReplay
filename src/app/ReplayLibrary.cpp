@@ -1,5 +1,8 @@
 #include "app/ReplayLibrary.hpp"
 #include <QDir>
+#include <QSettings>
+#include <QDirIterator>
+#include <algorithm>
 #include <QCoreApplication>
 #include <QTimer>
 #include <QMediaPlayer>
@@ -23,6 +26,9 @@
 namespace dr {
 ReplayLibrary::~ReplayLibrary()
 {
+    ++m_generation;
+    m_indexer.clear();
+    m_indexer.waitForDone();
     cancelPoster();
     cancel();
     if (m_worker.joinable()) m_worker.join();
@@ -135,34 +141,110 @@ void ReplayLibrary::extractPoster(const QString& path, bool skipBlack)
 void ReplayLibrary::setDirectory(const QString& path)
 {
     if (path == m_path) return;
+    ++m_generation;
+    m_indexer.clear();
     m_path = path;
+    m_root.clear();
+    m_favorites = QSettings("DesktopReplay","Gallery").value("favorites").toStringList();
     m_clips.clear();
     m_files.clear();
     emit changed();
 }
 
+QString ReplayLibrary::favoriteKey(const QString& name) const
+{
+    const auto file = m_files.value(name);
+    return file.absoluteFilePath() + "|" + QString::number(file.size()) + "|" +
+        QString::number(file.lastModified().toMSecsSinceEpoch());
+}
+
+bool ReplayLibrary::favorite(const QString& name) const
+{
+    return m_files.contains(name) && m_favorites.contains(favoriteKey(name));
+}
+
+void ReplayLibrary::toggleFavorite(const QString& name)
+{
+    if (resolve(name).isEmpty()) return;
+    const auto key = favoriteKey(name);
+    if (!m_favorites.removeAll(key)) m_favorites.append(key);
+    QSettings("DesktopReplay","Gallery").setValue("favorites",m_favorites);
+    emit changed();
+}
+
+QVariantList ReplayLibrary::search(const QString& query, bool starred, int limit) const
+{
+    QVariantList result;
+    const auto term = query.trimmed();
+    for (const auto& clip : m_clips) {
+        const auto name = clip.toMap().value("name").toString();
+        if (name.contains(term, Qt::CaseInsensitive) && (!starred || favorite(name))) {
+            result.append(clip);
+            if (result.size() >= limit) break;
+        }
+    }
+    return result;
+}
+
 void ReplayLibrary::refresh()
 {
-    m_files.clear();
-    m_clips.clear();
-    m_root = m_path.isEmpty() ? QString() : QDir(m_path).canonicalPath();
-    if (!m_root.isEmpty()) {
-        const auto files = QDir(m_root).entryInfoList({"*.mp4", "*.mkv"},
-            QDir::Files | QDir::Readable | QDir::NoSymLinks, QDir::Time);
+    const auto generation = ++m_generation;
+    m_indexer.clear();
+    m_indexer.setMaxThreadCount(1);
+    const auto root = m_path.isEmpty() ? QString() : QDir(m_path).canonicalPath();
+    if (root != m_root) {
+        m_root = root;
+        m_files.clear();
+        m_clips.clear();
+    }
+    if (root.isEmpty()) { emit changed(); return; }
+    const QStringList filters{"*.mp4", "*.mkv"};
+    const auto flags = QDir::Files | QDir::Readable | QDir::NoSymLinks;
+    auto read = [this,generation,root,filters,flags](bool background) {
+        QDirIterator it(root, filters, flags);
+        QHash<QString,QFileInfo> files;
+        QVariantList clips;
         const QLocale locale;
-        for (const auto& file : files) {
+        int scanned = 0;
+        while (it.hasNext()) {
+            if (generation != m_generation) return true;
+            if (!background && ++scanned > 64) return false;
+            const auto file = it.nextFileInfo();
             if (file.size() <= 0 || file.isJunction() || file.isSymLink()) continue;
             const auto time = file.lastModified();
-            m_files.insert(file.fileName(), file);
-            m_clips.append(QVariantMap{
+            files.insert(file.fileName(), file);
+            clips.append(QVariantMap{
                 {"name", file.fileName()}, {"base", file.completeBaseName()},
                 {"hasProject", QFileInfo::exists(file.absoluteFilePath()+".desktopreplay.json")},
                 {"url", QUrl::fromLocalFile(file.absoluteFilePath())},
                 {"size", locale.formattedDataSize(file.size(), 1)},
-                {"date", time.toString("dd.MM.yyyy  HH:mm")}});
+                {"date", time.toString("dd.MM.yyyy  HH:mm")}, {"stamp", time.toMSecsSinceEpoch()}});
+            if (background && clips.size() == 64) {
+                QMetaObject::invokeMethod(this,[this,generation,files,clips] {
+                    if (generation != m_generation || !m_clips.isEmpty()) return;
+                    m_files = files;
+                    m_clips = clips;
+                    emit changed();
+                },Qt::QueuedConnection);
+            }
         }
-    }
-    emit changed();
+        if (generation != m_generation) return true;
+        std::stable_sort(clips.begin(), clips.end(), [](const QVariant& a, const QVariant& b) {
+            const auto x = a.toMap(), y = b.toMap();
+            const auto t = x.value("stamp").toLongLong(), u = y.value("stamp").toLongLong();
+            return t == u ? x.value("name").toString() < y.value("name").toString() : t > u;
+        });
+        auto finish = [this,generation,files=std::move(files),clips=std::move(clips)]() mutable {
+            if (generation != m_generation) return;
+            m_files = std::move(files);
+            m_clips = std::move(clips);
+            emit changed();
+        };
+        if (background) QMetaObject::invokeMethod(this,std::move(finish),Qt::QueuedConnection);
+        else finish();
+        return true;
+    };
+    if (!read(false)) m_indexer.start([read] { read(true); }, -1);
 }
 
 QString ReplayLibrary::resolve(const QString& name) const
@@ -195,6 +277,13 @@ bool ReplayLibrary::renameClip(const QString& name, const QString& base)
     bool retained = false;
     if (QFileInfo::exists(target + ".part") || !Timeline::renameSource(path,target,retained))
         return reject(tr("Cannot rename the recording and project. Check for name conflicts, invalid projects or open files."));
+    const auto previousKey = favoriteKey(name);
+    if (m_favorites.removeAll(previousKey)) {
+        const QFileInfo renamed(target);
+        m_favorites.append(renamed.absoluteFilePath()+"|"+QString::number(renamed.size())+"|"+
+            QString::number(renamed.lastModified().toMSecsSinceEpoch()));
+        QSettings("DesktopReplay","Gallery").setValue("favorites",m_favorites);
+    }
     refresh();
     emit notice(retained ? tr("Renamed. The old project copy is still in the folder.") : tr("File renamed"), true);
     return true;

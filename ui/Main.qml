@@ -28,7 +28,7 @@ ApplicationWindow {
         if (currentPage === "Audio/System") return audioScroll.hasChanges
         if (currentPage === "Video") return mainScroll.videoProfileDraft !== app.videoProfileIndex || mainScroll.videoCodecDraft !== app.videoCodecIndex || mainScroll.videoFpsDraft !== app.videoFps || mainScroll.videoBitrateDraft !== app.videoBitrateMbps || mainScroll.videoEncoderDraft !== app.videoEncoderIndex || mainScroll.videoMonitorDraft !== app.videoMonitorIndex || mainScroll.videoResolutionDraft !== app.videoResolutionIndex || mainScroll.videoRateControlDraft !== app.videoRateControlIndex
         if (currentPage === "Replay/Buffer") return mainScroll.bufferDurationDraft !== app.replayConfiguredSeconds || mainScroll.bufferMemoryDraft !== app.replayMemoryLimitMiB
-        if (currentPage === "Settings/Hotkeys") return instantHotkeyInput.text !== app.instantSaveHotkey || selectiveHotkeyInput.text !== app.selectiveSaveHotkey
+        if (currentPage === "Settings/Hotkeys") return instantHotkeyInput.text !== app.instantSaveHotkey || selectiveHotkeyInput.text !== app.selectiveSaveHotkey || markerKey.text !== app.markerHotkey
         if (currentPage === "Settings/App") return notificationText.text !== app.notificationMessage
         return false
     }
@@ -37,7 +37,7 @@ ApplicationWindow {
         if (currentPage === "Audio/System") return app.applyAudioSettings(audioScroll.draftDevice, audioScroll.draftEnabled, audioScroll.draftVolume, audioScroll.draftBitrate, audioScroll.draftMicDevice, audioScroll.draftMicEnabled, app.microphoneVolume, audioScroll.draftMergeAudio, audioScroll.draftNoise, audioScroll.draftEcho)
         if (currentPage === "Video") return app.applyVideoSettings(mainScroll.videoFpsDraft, mainScroll.videoBitrateDraft, mainScroll.videoEncoderDraft, app.videoMonitorIds[mainScroll.videoMonitorDraft], mainScroll.videoResolutionDraft, mainScroll.videoRateControlDraft, mainScroll.videoCodecDraft, mainScroll.videoProfileDraft)
         if (currentPage === "Replay/Buffer") return app.applyReplayBufferSettings(mainScroll.bufferDurationDraft, mainScroll.bufferMemoryDraft)
-        if (currentPage === "Settings/Hotkeys") return app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text)
+        if (currentPage === "Settings/Hotkeys") return app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text, markerKey.text)
         if (currentPage === "Settings/App") return app.setNotificationSettings(notificationCorner.tokens[notificationCorner.currentIndex], notificationText.text, noticeDuration.checked, noticeFilename.checked, noticePath.checked, noticeReplace.checked)
         return true
     }
@@ -46,7 +46,7 @@ ApplicationWindow {
         if (currentPage === "Audio/System") { audioScroll.draftDevice = app.audioOutputIndex; audioScroll.draftEnabled = app.systemAudioEnabled; audioScroll.draftVolume = app.audioVolume; audioScroll.draftBitrate = app.audioBitrateKbps; audioScroll.draftMicDevice = app.audioInputIndex; audioScroll.draftMicEnabled = app.microphoneEnabled; audioScroll.draftMergeAudio = app.mergeAudio; audioScroll.draftNoise = app.noiseSuppression; audioScroll.draftEcho = app.echoCancellation }
         if (currentPage === "Video") { mainScroll.videoProfileDraft = app.videoProfileIndex; mainScroll.videoCodecDraft = app.videoCodecIndex; mainScroll.videoFpsDraft = app.videoFps; mainScroll.videoBitrateDraft = app.videoBitrateMbps; mainScroll.videoEncoderDraft = app.videoEncoderIndex; mainScroll.videoMonitorDraft = app.videoMonitorIndex; mainScroll.videoResolutionDraft = app.videoResolutionIndex; mainScroll.videoRateControlDraft = app.videoRateControlIndex }
         if (currentPage === "Replay/Buffer") { mainScroll.bufferDurationDraft = app.replayConfiguredSeconds; mainScroll.bufferMemoryDraft = app.replayMemoryLimitMiB }
-        if (currentPage === "Settings/Hotkeys") { instantHotkeyInput.text = app.instantSaveHotkey; selectiveHotkeyInput.text = app.selectiveSaveHotkey }
+        if (currentPage === "Settings/Hotkeys") { instantHotkeyInput.text = app.instantSaveHotkey; selectiveHotkeyInput.text = app.selectiveSaveHotkey; markerKey.text = app.markerHotkey }
         if (currentPage === "Settings/App") notificationText.text = app.notificationMessage
     }
     Dialog {
@@ -1115,6 +1115,14 @@ ApplicationWindow {
                     }
                     Label { text: qsTr("seconds"); color: window.t.textSecondary }
                 }
+                ActionButton {
+                    visible: app.markedSeconds > 0 && !durationDialog.editPresets
+                    text: qsTr("Include last marker (%1 s)").arg(Math.min(app.markedSeconds, Math.ceil(app.selectiveSaveSeconds)))
+                    onClicked: {
+                        durationDialog.mode = "preset"
+                        durationDialog.presetSeconds = Math.min(app.markedSeconds, Math.ceil(app.selectiveSaveSeconds))
+                    }
+                }
                 RadioButton {
                     visible: app.entireBufferEnabled && !durationDialog.editPresets
                     text: qsTr("Entire available clip (%1 s)").arg(app.selectiveSaveSeconds.toFixed(1))
@@ -1659,7 +1667,8 @@ ApplicationWindow {
                             gallery.success = ok
                         }
                         function onChanged() {
-                            if (!window.editing && gallery.selected && !app.library.clips.some(c => c.name === gallery.selected.name))
+                            ++clips.generation
+                            if (!window.editing && gallery.selected && !app.library.contains(gallery.selected.name))
                                 gallery.choose(null)
                         }
                     }
@@ -1705,10 +1714,25 @@ ApplicationWindow {
                             spacing: 10
                             ThemedTextField {
                                 id: searchClips
+                                onTextChanged: clips.limit = 100
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 placeholderText: qsTr("Search recordings")
                                 selectByMouse: true
+                            }
+                            RowLayout {
+                                CheckBox {
+                                    id: starsOnly
+                                    text: qsTr("Favorites")
+                                    onToggled: clips.limit = 100
+                                }
+                                Item { Layout.fillWidth: true }
+                                ActionButton {
+                                    visible: !!gallery.selected
+                                    text: clips.generation >= 0 && gallery.selected && app.library.favorite(gallery.selected.name) ? "★" : "☆"
+                                    Accessible.name: qsTr("Favorites")
+                                    onClicked: app.library.toggleFavorite(gallery.selected.name)
+                                }
                             }
                             ListView {
                                 id: clips
@@ -1719,7 +1743,13 @@ ApplicationWindow {
                                 spacing: 4
                                 boundsBehavior: Flickable.StopAtBounds
                                 ScrollBar.vertical: ScrollBar {}
-                                model: app.library.clips.filter(c => c.name.toLowerCase().includes(searchClips.text.trim().toLowerCase()))
+                                property int generation: 0
+                                property int limit: 100
+                                model: {
+                                    const revision = generation
+                                    return app.library.search(searchClips.text, starsOnly.checked, limit)
+                                }
+                                onContentYChanged: if (count === limit && contentY + height > contentHeight - 250) limit += 100
                                 delegate: ItemDelegate {
                                     id: clipRow
                                     required property var modelData
@@ -1853,7 +1883,7 @@ ApplicationWindow {
                                     horizontalAlignment: Text.AlignHCenter
                                     wrapMode: Text.Wrap
                                     visible: !gallery.selected
-                                    text: app.library.clips.length ? qsTr("Select a recording to preview or trim it.")
+                                    text: clips.count ? qsTr("Select a recording to preview or trim it.")
                                         : qsTr("Save a replay using %1. It will appear here.").arg(app.instantSaveHotkey)
                                     color: window.t.textSecondary
                                 }
@@ -2113,6 +2143,13 @@ ApplicationWindow {
                                     text: !desk.canRemove ? qsTr("Click a clip or drag across a track")
                                           : (desk.lane===-1 ? qsTr("Cut range") : desk.lane===-2 ? qsTr("Black out") : qsTr("Silence")) + "  ·  " + gallery.clock(desk.high-desk.low)
                                     color: window.t.textSecondary; elide: Text.ElideRight; font.pixelSize: 12
+                                }
+                                ThemedComboBox {
+                                    visible: editor.markers.length > 0
+                                    Layout.preferredWidth: visible ? 122 : 0
+                                    model: editor.markers.map(ms => "⚑ " + gallery.clock(ms))
+                                    Accessible.name: qsTr("Mark moment")
+                                    onActivated: function(i) { gallery.seek(editor.markers[i]) }
                                 }
                                 PlayerButton { symbol: "minus"; label: qsTr("Zoom out"); enabled: desk.zoom>1; onClicked: desk.zoomBy(0.5) }
                                 Label { text: Math.round(desk.zoom*100)+"%"; color: window.t.textSecondary; font.pixelSize: 12 }
@@ -3501,6 +3538,17 @@ ApplicationWindow {
                             }
                         }
                         SettingRow {
+                            title: qsTr("Mark moment")
+                            description: qsTr("Optional shortcut. Marks stay in the buffer until you save the replay or the buffer rolls over.")
+                            ThemedTextField {
+                                id: markerKey
+                                width: 220
+                                text: app.markerHotkey
+                                selectByMouse: true
+                                Accessible.name: qsTr("Mark moment")
+                            }
+                        }
+                        SettingRow {
                             title: qsTr("Selective save")
                             description: qsTr("Open the clip duration chooser")
                             ThemedTextField {
@@ -3523,9 +3571,9 @@ ApplicationWindow {
                             text: qsTr("Apply")
                             prominent: true
                             onClicked: {
-                                if (app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text)) {
+                                if (app.applyHotkeys(instantHotkeyInput.text, selectiveHotkeyInput.text, markerKey.text)) {
                                     instantHotkeyInput.text = app.instantSaveHotkey
-                                    selectiveHotkeyInput.text = app.selectiveSaveHotkey
+                                    selectiveHotkeyInput.text = app.selectiveSaveHotkey; markerKey.text = app.markerHotkey
                                     toast.show(qsTr("Global shortcuts saved"), true)
                                 }
                             }
@@ -3534,7 +3582,7 @@ ApplicationWindow {
                             text: qsTr("Reset fields")
                             onClicked: {
                                 instantHotkeyInput.text = app.instantSaveHotkey
-                                selectiveHotkeyInput.text = app.selectiveSaveHotkey
+                                selectiveHotkeyInput.text = app.selectiveSaveHotkey; markerKey.text = app.markerHotkey
                             }
                         }
                     }
@@ -3652,6 +3700,9 @@ ApplicationWindow {
     Connections {
         target: app
 
+        function onMarkerNotice(ok) {
+            saveNotification.showResult(ok ? qsTr("Moment marked in memory. Save a replay to keep it.") : qsTr("No frames to mark yet."), ok)
+        }
         function onReplaySaveFinished(success, message, path) {
             if (success && galleryLoader.active) app.library.refresh()
             saveNotification.showResult(message, success)

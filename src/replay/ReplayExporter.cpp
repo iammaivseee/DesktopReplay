@@ -141,7 +141,7 @@ void ReplayExporter::runJob(const ReplayExportJob& job)
 
     QString error;
     bool success = exportSnapshot(job.packets, job.streamInfo, job.audioPackets, job.audioInfo,
-                                  job.audioStartPts, temporaryPath, job.formatName, &error, job.micPackets, job.chatPackets);
+                                  job.audioStartPts, temporaryPath, job.formatName, &error, job.micPackets, job.chatPackets, job.markers);
     if (success && job.reservedBytes) {
         const auto freeAfterWrite = replayAvailableBytes(job.outputDirectory);
         if (insufficientReplaySpace(freeAfterWrite, job.reservedBytes)) {

@@ -59,6 +59,7 @@ struct ReplayBufferSettings {
 struct HotkeySettings {
     QString instantSave = QStringLiteral("Alt+F10");
     QString selectiveSave = QStringLiteral("Alt+F11");
+    QString marker; // opt in, never steal an existing shortcut
 };
 
 struct InstantSaveSettings {

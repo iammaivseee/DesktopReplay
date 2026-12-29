@@ -56,6 +56,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
         config.excludeAudioPid || config.chatPid == config.audioPid))
         return fail(QStringLiteral("Choose two different applications for game and chat"));
     m_config = config;
+    m_marks.clear();
     m_budget = {};
     setBufferLimits(config.bufferSeconds, config.memoryLimitBytes);
     m_busyFrames = m_encodedFrames = m_superseded = 0;
@@ -595,6 +596,28 @@ void ReplayEngine::pollAudioInputs()
         DR_LOG_INFO("Microphone reconnected without restarting the replay buffer");
     }
     if (!microphoneActive()) m_talking.store(false, std::memory_order_relaxed);
+}
+
+bool ReplayEngine::markMoment()
+{
+    if (!isRunning() || !m_buffer) return false;
+    const auto stats = m_buffer->stats();
+    if (!stats.packetCount) return false;
+    std::erase_if(m_marks, [&](auto pts) { return pts < stats.firstPts; });
+    if (m_marks.size() == 512) m_marks.erase(m_marks.begin());
+    if (m_marks.empty() || stats.lastPts > m_marks.back()) m_marks.push_back(stats.lastPts);
+    return true;
+}
+
+std::vector<int> ReplayEngine::markersFor(const std::vector<ReplayPacketPtr>& packets) const
+{
+    std::vector<int> result;
+    if (packets.empty()) return result;
+    const auto first = packets.front()->packet->pts, last = packets.back()->packet->pts;
+    for (auto pts : m_marks)
+        if (pts >= first && pts <= last)
+            result.push_back(int(((pts-first)*1000 + m_config.fps-1) / m_config.fps));
+    return result;
 }
 
 bool ReplayEngine::chatActive() const

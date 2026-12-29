@@ -6,6 +6,8 @@
 #include <QProcess>
 #include <QVariantList>
 #include <thread>
+#include <atomic>
+#include <QThreadPool>
 
 namespace dr {
 class ReplayLibrary final : public QObject {
@@ -24,6 +26,10 @@ public:
     void setCapturePressure(bool value) { m_editor.setCapturePressure(value); }
     Q_INVOKABLE bool openEditor(const QString& name, int ms, int tracks);
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE bool contains(const QString& name) const { return m_files.contains(name); }
+    Q_INVOKABLE QVariantList search(const QString& query, bool starred, int limit) const;
+    Q_INVOKABLE bool favorite(const QString& name) const;
+    Q_INVOKABLE void toggleFavorite(const QString& name);
     Q_INVOKABLE void poster(const QString& name);
     Q_INVOKABLE void cancelPoster();
     Q_INVOKABLE QString pausedFrame(QObject* player) const;
@@ -52,5 +58,9 @@ private:
     int m_progress = -1;
     quint64 m_reserve = 0;
     std::jthread m_worker;
+    QThreadPool m_indexer;
+    std::atomic_uint m_generation{0};
+    QStringList m_favorites;
+    QString favoriteKey(const QString& name) const;
 };
 }

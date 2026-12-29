@@ -43,6 +43,7 @@ void Timeline::close()
     m_strip.clear();
     m_waves.clear();
     m_names.clear();
+    m_markers.clear();
     m_history.clear();
     m_saved.clear();
     m_file = {};
@@ -286,7 +287,7 @@ void Timeline::scan(int track)
     auto* p = m_scan = mediaTool(this, track == -2 ? "ffprobe.exe" : "ffmpeg.exe");
     QStringList args{"-v","error","-protocol_whitelist","file"};
     if (track == -2) {
-        args << "-select_streams" << "a" << "-show_entries" << "stream_tags=title,handler_name"
+        args << "-select_streams" << "a" << "-show_entries" << "stream_tags=title,handler_name:format_tags=comment"
              << "-of" << "json" << m_file.absoluteFilePath();
     } else {
         args << "-nostdin" << "-threads" << "2" << "-filter_threads" << "1";
@@ -319,7 +320,18 @@ void Timeline::scan(int track)
         m_scan = nullptr;
         p->deleteLater();
         if (track == -2) {
-            const auto streams = QJsonDocument::fromJson(p->readAllStandardOutput()).toVariant().toMap()["streams"].toList();
+            const auto meta = QJsonDocument::fromJson(p->readAllStandardOutput()).toVariant().toMap();
+            const auto streams = meta.value("streams").toList();
+            const auto tags = meta.value("format").toMap().value("tags").toMap();
+            const auto comment = tags.value("comment", tags.value("COMMENT")).toString();
+            if (comment.startsWith("DesktopReplay/1,") && comment.size() < 8192) {
+                for (const auto& field : comment.mid(16).split(',')) {
+                    bool ok = false;
+                    const int ms = field.toInt(&ok);
+                    if (ok && ms >= 0 && ms < m_duration && m_markers.size() < 512 &&
+                        (m_markers.isEmpty() || m_markers.last().toInt() < ms)) m_markers.append(ms);
+                }
+            }
             for (int i = 0; i < m_count; ++i) {
                 const auto tags = streams.value(i).toMap()["tags"].toMap();
                 m_names[i] = tags.value("title", tags.value("handler_name")).toString().left(64);
