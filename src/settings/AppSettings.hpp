@@ -102,7 +102,8 @@ struct AudioSettings {
     bool systemAudioEnabled = true;
     // 0 = endpoint, 1 = include process tree, 2 = exclude process tree.
     int processMode = 0;
-    QString processPath;
+    QString processPath, chatPath;
+    int chatVolume = 100;
     int talkKeyIndex = 0;
     QString outputDeviceId;  // empty means the system default device
     bool followDefaultDevice = true;

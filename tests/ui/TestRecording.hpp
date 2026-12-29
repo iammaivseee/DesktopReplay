@@ -28,7 +28,7 @@ struct ToneInput final : dr::AudioInput {
         now = std::move(clock);
         send = std::move(callback);
         for (int i=0; i<480; ++i)
-            samples[i*2] = samples[i*2+1] = float(0.03*std::sin(6.28318530718*(config.microphone ? 1000 : 600)*i/48000));
+            samples[i*2] = samples[i*2+1] = float(0.03*std::sin(6.28318530718*(config.microphone ? 1000 : config.processId == 202 ? 1400 : 600)*i/48000));
         return true;
     }
     void tick() { send(samples,480,2,48000,now()); }
@@ -252,7 +252,7 @@ inline int recordingRecovery()
     return 0;
 }
 
-inline int recordingModes()
+inline int recordingModes(bool chat = false)
 {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 1;
@@ -269,12 +269,18 @@ inline int recordingModes()
     cfg.systemAudioEnabled = cfg.microphoneEnabled = true;
     cfg.mergeAudio = false;
     cfg.microphoneVolume = 200;
+    if (chat) {
+        cfg.audioPid = 101;
+        cfg.chatPid = 202;
+        cfg.chatVolume = 50;
+    }
     QString error;
-    if (!engine.start(cfg,&error) || inputs.size()!=2) return 2;
+    if (!engine.start(cfg,&error) || inputs.size()!=(chat ? 3 : 2)) return 2;
     std::vector<dr::ReplayExportJob> frozen;
     QImage frame(cfg.size,QImage::Format_ARGB32);
     for (bool merge : {false,true,false,true}) {
         if (!engine.setMergeAudio(merge) || !engine.microphoneActive() || !engine.audioActive()) return 3;
+        if (chat && !engine.chatActive()) return 20;
         QElapsedTimer clock;
         clock.start();
         for (int i=0; i<260; ++i) {
@@ -288,14 +294,15 @@ inline int recordingModes()
         }
         dr::ReplayExportJob job;
         if (!engine.createSnapshotWithAudio(2.5,&job.packets,&job.streamInfo,&job.audioPackets,
-            &job.audioInfo,&job.audioStartPts,&error,&job.micPackets)) {
+            &job.audioInfo,&job.audioStartPts,&error,&job.micPackets,&job.chatPackets)) {
             std::fprintf(stderr,"%s\n",qPrintable(error));
             return 4;
         }
         if (job.audioPackets.empty() || merge != job.micPackets.empty()) return 5;
+        if (chat && merge != job.chatPackets.empty()) return 21;
         frozen.emplace_back(std::move(job));
     }
-    if (inputs.size()!=2 || inputs[0]->starts!=1 || inputs[1]->starts!=1) return 6;
+    if (inputs.size()!=(chat ? 3 : 2) || inputs[0]->starts!=1 || inputs[1]->starts!=1) return 6;
     engine.stop();
     int index=0;
     for (const auto& job : frozen) {
@@ -306,9 +313,19 @@ inline int recordingModes()
                 systemOnly ? dr::ReplayAudioChoice::SystemOnly : dr::ReplayAudioChoice::Both);
             const auto path = tmp.filePath(QString::number(++index)+(mode ? ".mkv" : ".mp4"));
             if (!dr::exportSnapshot(cut.packets,cut.streamInfo,cut.audioPackets,cut.audioInfo,cut.audioStartPts,
-                path,mode ? "matroska" : "mp4",&error,cut.micPackets)) return 7;
+                path,mode ? "matroska" : "mp4",&error,cut.micPackets,cut.chatPackets)) return 7;
             const auto main = decode(path,0);
-            const auto extra = decode(path,1);
+            const auto extra = decode(path,chat ? 2 : 1);
+            if (chat) {
+                const auto conversation = merge ? main : decode(path,1);
+                const auto signal = level(conversation,1400);
+                std::printf("chat=%.4f game=%.4f mic=%.4f\n",signal,level(conversation,600),level(conversation,1000));
+                // Decode downmixes identical stereo channels to mono (+3 dB).
+                const auto reference = level(main,600);
+                if (reference < 0.025 || signal/reference < 0.44 || signal/reference > 0.56) return 22;
+                if (!merge && (level(main,1400)>0.001 || level(extra,1400)>0.001 ||
+                    level(conversation,600)>0.001 || level(conversation,1000)>0.001)) return 23;
+            }
             const double desktop = level(main,600), voice = level(main,1000), isolated = level(extra,1000);
             std::printf("merge=%d mode=%d desktop=%.4f mic=%.4f separate=%.4f\n",
                         int(merge),mode,desktop,voice,isolated);

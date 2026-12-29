@@ -57,7 +57,8 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
                     const std::vector<ReplayPacketPtr>& audioPackets,
                     const AudioStreamInfo& audioInfo, int64_t audioStartPts,
                     const QString& outputPath, const QString& formatName, QString* error,
-                    const std::vector<ReplayPacketPtr>& micPackets)
+                    const std::vector<ReplayPacketPtr>& micPackets,
+                    const std::vector<ReplayPacketPtr>& chatPackets)
 {
     if (error != nullptr) {
         error->clear();
@@ -78,7 +79,7 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
     // Each cursor used during interleaving must point to a complete packet.
     const auto invalid = [](const ReplayPacketPtr& p) { return !p || !p->packet; };
     if (std::ranges::any_of(videoPackets, invalid) || std::ranges::any_of(audioPackets, invalid)
-        || std::ranges::any_of(micPackets, invalid)) {
+        || std::ranges::any_of(micPackets, invalid) || std::ranges::any_of(chatPackets, invalid)) {
         return fail(QStringLiteral("The replay contains an invalid packet"));
     }
     if (!videoPackets.front()->keyframe) {
@@ -151,18 +152,29 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
         audioStream->time_base = AVRational{audioInfo.timeBaseNum, audioInfo.timeBaseDen};
     }
 
-    AVStream* micStream = nullptr;
-    if (!micPackets.empty() && hasAudio) {
-        micStream = avformat_new_stream(format, nullptr);
-        if (!micStream || avcodec_parameters_copy(micStream->codecpar, audioStream->codecpar) < 0) {
-            avformat_free_context(format);
-            return fail(QStringLiteral("Cannot create the microphone audio stream"));
+    struct AudioTrack {
+        const std::vector<ReplayPacketPtr>& packets;
+        AVStream* stream;
+        size_t index = 0;
+    };
+    AudioTrack tracks[] = {{audioPackets, audioStream}, {chatPackets, nullptr}, {micPackets, nullptr}};
+    if (hasAudio) {
+        for (auto& track : tracks) {
+            if (track.packets.empty()) continue;
+            if (!track.stream) {
+                track.stream = avformat_new_stream(format, nullptr);
+                if (!track.stream || avcodec_parameters_copy(track.stream->codecpar, audioStream->codecpar) < 0) {
+                    avformat_free_context(format);
+                    return fail(QStringLiteral("Cannot create additional audio stream"));
+                }
+                track.stream->time_base = audioStream->time_base;
+            }
+            if (chatPackets.empty() && micPackets.empty()) continue;
+            const auto* name = &track == &tracks[2] ? "Microphone" : &track == &tracks[1] ? "Voice chat"
+                : chatPackets.empty() ? "System audio" : "Game";
+            av_dict_set(&track.stream->metadata, "handler_name", name, 0);
+            av_dict_set(&track.stream->metadata, "title", name, 0);
         }
-        micStream->time_base = audioStream->time_base;
-        av_dict_set(&micStream->metadata, "handler_name", "Microphone", 0);
-        av_dict_set(&audioStream->metadata, "handler_name", "System audio", 0);
-        av_dict_set(&micStream->metadata, "title", "Microphone", 0);
-        av_dict_set(&audioStream->metadata, "title", "System audio", 0);
     }
 
     if (!(format->oformat->flags & AVFMT_NOFILE)) {
@@ -186,47 +198,26 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
     const AVRational videoEncoderTimeBase{videoInfo.timeBaseNum, videoInfo.timeBaseDen};
     const AVRational videoStreamTimeBase = videoStream->time_base;
     const AVRational audioEncoderTimeBase{audioInfo.timeBaseNum, audioInfo.timeBaseDen};
-    const AVRational audioStreamTimeBase =
-        audioStream != nullptr ? audioStream->time_base : AVRational{1, 48000};
-
     const int64_t videoBasePts = videoPackets.front()->packet->pts;
     const AVPacket* lastVideo = videoPackets.back()->packet;
     const int64_t videoDuration = lastVideo->pts + std::max<int64_t>(1, lastVideo->duration) - videoBasePts;
     size_t videoIndex = 0;
-    size_t audioIndex = 0;
-    size_t micIndex = 0;
     int64_t writtenVideo = 0;
     int64_t writtenAudio = 0;
 
-    while (videoIndex < videoPackets.size() || (hasAudio && audioIndex < audioPackets.size())
-           || (micStream && micIndex < micPackets.size())) {
-        bool writeVideo = videoIndex < videoPackets.size();
-        if (writeVideo && hasAudio && audioIndex < audioPackets.size()) {
-            const AVPacket* videoPacket = videoPackets[videoIndex]->packet;
-            const AVPacket* audioPacket = audioPackets[audioIndex]->packet;
-            if (videoPacket != nullptr && audioPacket != nullptr) {
-                const int64_t videoDts = packetDts(videoPacket) - videoBasePts;
-                const int64_t audioDts = packetDts(audioPacket) - audioStartPts;
-                writeVideo =
-                    av_compare_ts(videoDts, videoEncoderTimeBase, audioDts, audioEncoderTimeBase)
-                    <= 0;
-            }
+    for (;;) {
+        AudioTrack* selected = nullptr;
+        for (auto& track : tracks) {
+            if (!track.stream || track.index >= track.packets.size()) continue;
+            if (!selected || packetDts(track.packets[track.index]->packet) <
+                             packetDts(selected->packets[selected->index]->packet))
+                selected = &track;
         }
-
-        bool isVideo = writeVideo && videoIndex < videoPackets.size();
-        bool isMic = false;
-        if (micStream && micIndex < micPackets.size()) {
-            const auto* mic = micPackets[micIndex]->packet;
-            if (isVideo) {
-                isMic = av_compare_ts(packetDts(mic) - audioStartPts, audioEncoderTimeBase,
-                                      packetDts(videoPackets[videoIndex]->packet) - videoBasePts, videoEncoderTimeBase) < 0;
-            } else if (audioIndex < audioPackets.size()) {
-                isMic = packetDts(mic) < packetDts(audioPackets[audioIndex]->packet);
-            } else isMic = true;
-            if (isMic) isVideo = false;
-        }
-        const ReplayPacketPtr& stored = isVideo ? videoPackets[videoIndex]
-            : isMic ? micPackets[micIndex] : audioPackets[audioIndex];
+        if (!selected && videoIndex == videoPackets.size()) break;
+        const bool isVideo = videoIndex < videoPackets.size() && (!selected ||
+            av_compare_ts(packetDts(videoPackets[videoIndex]->packet) - videoBasePts, videoEncoderTimeBase,
+                packetDts(selected->packets[selected->index]->packet) - audioStartPts, audioEncoderTimeBase) <= 0);
+        const auto& stored = isVideo ? videoPackets[videoIndex] : selected->packets[selected->index++];
         if (av_packet_ref(packet, stored->packet) < 0) {
             av_write_trailer(format);
             avio_closep(&format->pb);
@@ -254,14 +245,12 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
                 // The first audio packet may start before the video keyframe;
                 // dropping it keeps the audio from leading the picture.
                 av_packet_unref(packet);
-                if (isMic) ++micIndex; else ++audioIndex;
                 continue;
             }
             packet->pts = base;
             packet->dts = std::max<int64_t>(0, originalDts - audioStartPts);
-            av_packet_rescale_ts(packet, audioEncoderTimeBase, isMic ? micStream->time_base : audioStreamTimeBase);
-            packet->stream_index = isMic ? micStream->index : audioStream->index;
-            if (isMic) ++micIndex; else ++audioIndex;
+            av_packet_rescale_ts(packet, audioEncoderTimeBase, selected->stream->time_base);
+            packet->stream_index = selected->stream->index;
         }
 
         // av_interleaved_write_frame takes ownership of the packet reference.

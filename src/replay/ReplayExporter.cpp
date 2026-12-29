@@ -53,7 +53,7 @@ quint64 ReplayExporter::pendingRingBytes(const ReplayExportJob& candidate) const
     std::unordered_set<const ReplayPacket*> seen;
     quint64 bytes = 0;
     auto count = [&](const ReplayExportJob& job) {
-        for (const auto* track : {&job.packets, &job.audioPackets, &job.micPackets}) {
+        for (const auto* track : {&job.packets, &job.audioPackets, &job.micPackets, &job.chatPackets}) {
             for (const auto& packet : *track) {
                 if (!packet) continue;
                 const auto* original = packet->owner ? packet->owner.get() : packet.get();
@@ -141,7 +141,7 @@ void ReplayExporter::runJob(const ReplayExportJob& job)
 
     QString error;
     bool success = exportSnapshot(job.packets, job.streamInfo, job.audioPackets, job.audioInfo,
-                                  job.audioStartPts, temporaryPath, job.formatName, &error, job.micPackets);
+                                  job.audioStartPts, temporaryPath, job.formatName, &error, job.micPackets, job.chatPackets);
     if (success && job.reservedBytes) {
         const auto freeAfterWrite = replayAvailableBytes(job.outputDirectory);
         if (insufficientReplaySpace(freeAfterWrite, job.reservedBytes)) {

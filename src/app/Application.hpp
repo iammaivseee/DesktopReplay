@@ -165,7 +165,8 @@ public:
     QStringList windowLabels() const;
     QVariantList gameProfiles() const;
     Q_INVOKABLE void refreshWindows();
-    Q_INVOKABLE bool applySources(int windowIndex, int audioMode, int audioIndex, int talkKey);
+    Q_INVOKABLE bool applySources(int windowIndex, int audioMode, int audioIndex, int talkKey,
+                                  int chatIndex = 0, int chatVolume = 100);
     Q_INVOKABLE bool saveGame(int index, int fps, int bitrate, int profile);
     Q_INVOKABLE bool removeGame(int index);
     bool replayActive() const;
@@ -323,7 +324,7 @@ private:
     bool restartRecording();
 
     QList<AppWindow> m_windows;
-    AppWindow m_windowTarget, m_audioTarget;
+    AppWindow m_windowTarget, m_audioTarget, m_chatTarget;
     GameProfile m_runningGame;
     DWORD m_gamePid = 0;
     bool resolveSources();
@@ -346,7 +347,7 @@ private:
     void stopRecording();
     QTimer m_statsTimer, m_meterTimer;
     QElapsedTimer m_testClock;
-    float m_meter = 0;
+    float m_meter = 0, m_gameMeter = 0, m_chatMeter = 0;
     QString m_testState;
     void updateMeter();
 #ifdef DR_HAS_ENCODING

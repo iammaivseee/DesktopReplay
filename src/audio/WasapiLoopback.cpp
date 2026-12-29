@@ -1,4 +1,5 @@
 #include "audio/WasapiLoopback.hpp"
+#include <QDir>
 
 #include "diagnostics/Logger.hpp"
 
@@ -96,6 +97,7 @@ bool WasapiLoopback::start(const AudioCaptureConfig& config, std::function<int64
     m_microphone = config.microphone;
     m_synthesizeSilence = config.synthesizeSilence;
     m_lastError.clear();
+    m_expectedPath = config.expectedPath;
     m_processId = config.microphone ? 0 : config.processId;
     m_excludeProcess = config.excludeProcess;
     m_deviceName = m_processId ? config.processName : QString();
@@ -172,6 +174,20 @@ void WasapiLoopback::threadMain()
     const auto uninitialize = qScopeGuard([&] { if (comInitialised) CoUninitialize(); });
     audio::ComPtr<IMMDeviceEnumerator> enumerator;
     audio::ComPtr<IMMDevice> device;
+    HANDLE source = nullptr;
+    const auto releaseSource = qScopeGuard([&] { if (source) CloseHandle(source); });
+    if (m_processId) {
+        source = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, m_processId);
+        wchar_t path[32768];
+        DWORD length = DWORD(std::size(path));
+        if (!source || !QueryFullProcessImageNameW(source, 0, path, &length)
+            || (!m_expectedPath.isEmpty() && m_expectedPath.compare(
+                QDir::fromNativeSeparators(QString::fromWCharArray(path, length)), Qt::CaseInsensitive))) {
+            m_lastError = QStringLiteral("Audio source changed. Select the application again.");
+            m_running = false;
+            return;
+        }
+    }
     HANDLE ready = m_processId ? CreateEventW(nullptr, FALSE, FALSE, nullptr) : nullptr;
     const auto releaseEvent = qScopeGuard([&] { if (ready) CloseHandle(ready); });
     audio::ComPtr<IAudioClient> client;
@@ -292,6 +308,7 @@ void WasapiLoopback::threadMain()
     int64_t lastDeliveryNs = m_clockNs ? m_clockNs() : 0;
     bool loggedSilence = false;
     while (!m_stopRequested.load(std::memory_order_relaxed)) {
+        if (source && WaitForSingleObject(source, 0) != WAIT_TIMEOUT) break;
         if (ready) WaitForSingleObject(ready, 50);
         else Sleep(10);
         bool sawPacket = false;

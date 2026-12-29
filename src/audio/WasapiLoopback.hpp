@@ -15,7 +15,7 @@ struct AudioCaptureConfig {
     bool synthesizeSilence = true;
     unsigned processId = 0;
     bool excludeProcess = false;
-    QString processName;
+    QString processName, expectedPath;
 };
 
 // Receives interleaved float32 samples in the device mix format. captureTimeNs
@@ -64,6 +64,7 @@ private:
     std::atomic<bool> m_startupOk{false};
     QString m_deviceId;
     bool m_microphone = false;
+    QString m_expectedPath;
     unsigned m_processId = 0;
     bool m_excludeProcess = false;
     bool m_synthesizeSilence = true;

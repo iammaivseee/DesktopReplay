@@ -90,6 +90,7 @@ int main(int argc, char** argv)
 #ifdef DR_HAS_ENCODING
     if (qt.arguments().contains("--early-save")) return fixture::earlySave();
     if (qt.arguments().contains("--audio-recovery")) return fixture::recordingRecovery();
+    if (qt.arguments().contains("--chat-modes")) return fixture::recordingModes(true);
     if (qt.arguments().contains("--audio-modes")) return fixture::recordingModes();
     if (qt.arguments().contains("--bench-audio")) return fixture::benchmarkMixer();
     if (qt.arguments().contains("--montage")) return fixture::montage(qt.arguments().contains("--stress"));

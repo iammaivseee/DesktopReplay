@@ -10,7 +10,7 @@ struct SwrContext;
 
 namespace dr {
 
-// Two independently clocked inputs, resampled onto the video sample timeline.
+// Up to three independently clocked inputs, resampled onto the video sample timeline.
 // Missing input is silence; queued audio is bounded to two seconds per source.
 class AudioMixer {
 public:
@@ -19,7 +19,7 @@ public:
     bool push(int source, const float* samples, int frames, int channels, int sampleRate,
               int64_t startPts, float gain);
     std::vector<float> read(int64_t startPts, int frames);
-    using Tracks = std::array<std::vector<float>, 2>;
+    using Tracks = std::array<std::vector<float>, 3>;
     static void mixIntoPrimary(Tracks& tracks);
     Tracks readSeparate(int64_t startPts, int frames);
     void readSeparate(int64_t startPts, int frames, Tracks& output);
@@ -39,7 +39,7 @@ private:
     int m_rate;
     int m_channels;
     int64_t m_readUntil = 0;
-    std::array<Input, 2> m_inputs;
+    std::array<Input, 3> m_inputs;
     std::mutex m_mutex;
 };
 

@@ -39,7 +39,7 @@ AudioMixer::~AudioMixer()
 bool AudioMixer::push(int source, const float* samples, int frames, int channels, int sampleRate,
                       int64_t startPts, float gain)
 {
-    if (source < 0 || source >= 2 || !samples || frames <= 0 || channels <= 0
+    if (source < 0 || source >= int(m_inputs.size()) || !samples || frames <= 0 || channels <= 0
         || sampleRate <= 0 || frames > sampleRate * 2) return false;
     std::lock_guard lock(m_mutex);
     auto& input = m_inputs[source];
@@ -125,7 +125,7 @@ void AudioMixer::mixIntoPrimary(Tracks& tracks)
         tracks[0][i] = std::clamp(tracks[0][i] + tracks[1][i], -1.0f, 1.0f);
 }
 
-std::array<std::vector<float>, 2> AudioMixer::readSeparate(int64_t startPts, int frames)
+AudioMixer::Tracks AudioMixer::readSeparate(int64_t startPts, int frames)
 {
     Tracks output;
     readSeparate(startPts, frames, output);
@@ -134,12 +134,16 @@ std::array<std::vector<float>, 2> AudioMixer::readSeparate(int64_t startPts, int
 
 void AudioMixer::readSeparate(int64_t startPts, int frames, Tracks& output)
 {
-    for (auto& track : output) track.assign(static_cast<size_t>(std::max(0, frames)) * m_channels, 0.0f);
+    for (int i = 0; i < 2; ++i) output[i].assign(static_cast<size_t>(std::max(0, frames)) * m_channels, 0.0f);
     if (frames <= 0) return;
     std::unique_lock lock(m_mutex);
     const int64_t end = startPts + frames;
     for (size_t source = 0; source < m_inputs.size(); ++source) {
         auto& input = m_inputs[source];
+        if (source == 2) {
+            if (!input.anchored) { output[2].clear(); continue; }
+            output[2].assign(static_cast<size_t>(frames) * m_channels, 0.0f);
+        }
         for (const auto& block : input.blocks) {
             const int64_t first = std::max(startPts, block.pts);
             const int64_t last = std::min(end, block.pts + static_cast<int64_t>(block.samples.size() / m_channels));

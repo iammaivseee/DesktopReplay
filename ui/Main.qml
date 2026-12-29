@@ -2053,7 +2053,8 @@ ApplicationWindow {
                             readonly property int high: Math.max(first,last)
                             function trackName(i) {
                                 const n = editor.names[i]
-                                return n === "Microphone" ? qsTr("Microphone") : n === "System audio" ? (gallery.width<850 ? qsTr("System") : qsTr("System audio"))
+                                return n === "Voice chat" ? qsTr("Voice chat") : n === "Game" ? qsTr("Game audio")
+                                    : n === "Microphone" ? qsTr("Microphone") : n === "System audio" ? (gallery.width<850 ? qsTr("System") : qsTr("System audio"))
                                        : (!n || n === "SoundHandler" ? qsTr("Track %1").arg(i+1) : n)
                             }
                             function zoomBy(factor, x) {
@@ -2450,12 +2451,18 @@ ApplicationWindow {
                         property int mode: 0
                         property int audio: 0
                         property int talk: 0
+                        property int chat: 0
+                        property int chatVolume: 100
                         readonly property bool dirty: video !== app.sources.window || mode !== app.sources.mode
                             || (mode !== 0 && audio !== app.sources.audio) || talk !== app.sources.talkKey
+                            || (mode === 1 && (chat !== app.sources.chat || chatVolume !== app.sources.chatVolume))
                         readonly property bool ready: video >= 0 && (mode === 0 || audio > 0)
+                            && (mode !== 1 || (chat >= 0 && chat !== audio))
                         function restore() {
                             video = app.sources.window
                             audio = app.sources.audio
+                            chat = app.sources.chat
+                            chatVolume = app.sources.chatVolume
                             mode = app.sources.mode
                             talk = app.sources.talkKey
                         }
@@ -2466,7 +2473,7 @@ ApplicationWindow {
                         }
                         function apply() {
                             if (!ready) return false
-                            const ok = app.applySources(video, mode, audio, talk)
+                            const ok = app.applySources(video, mode, audio, talk, mode === 1 ? chat : 0, chatVolume)
                             if (ok) restore()
                             return ok
                         }
@@ -2497,13 +2504,35 @@ ApplicationWindow {
                         }
                         SettingRow {
                             visible: gameSources.mode > 0
-                            title: qsTr("Audio application")
+                            title: gameSources.mode === 1 && gameSources.chat ? qsTr("Game audio") : qsTr("Audio application")
                             ThemedComboBox {
                                 width: Math.min(330, gameSources.width * 0.46)
                                 model: [qsTr("Choose an application")].concat(Array.from(app.windowLabels))
                                 currentIndex: gameSources.audio
                                 displayText: currentIndex < 0 ? qsTr("Unavailable • %1").arg(app.sources.audioName) : currentText
                                 onActivated: function(i) { gameSources.audio = i }
+                            }
+                        }
+                        SettingRow {
+                            visible: gameSources.mode === 1
+                            title: qsTr("Voice chat")
+                            description: qsTr("Select a separate application. Disable audio merging in Audio to save separate tracks.")
+                            ThemedComboBox {
+                                objectName: "voiceChatSource"
+                                width: Math.min(330, gameSources.width * 0.46)
+                                model: [qsTr("Off")].concat(Array.from(app.windowLabels))
+                                currentIndex: gameSources.chat
+                                displayText: currentIndex < 0 ? qsTr("Unavailable • %1").arg(app.sources.chatName) : currentText
+                                onActivated: function(i) { gameSources.chat = i }
+                            }
+                        }
+                        SettingRow {
+                            visible: gameSources.mode === 1 && gameSources.chat > 0
+                            title: qsTr("Chat volume (%)")
+                            ThemedSpinBox {
+                                from: 0; to: 100; editable: true
+                                value: gameSources.chatVolume
+                                onValueModified: gameSources.chatVolume = value
                             }
                         }
                         SettingRow {
@@ -2523,12 +2552,15 @@ ApplicationWindow {
                             visible: gameSources.video !== 0 || gameSources.mode !== 0
                             color: window.t.textSecondary
                             wrapMode: Text.Wrap
-                            text: qsTr("Closing a selected source stops recording. If several windows match on startup, choose one again.")
+                            text: gameSources.mode === 1 && gameSources.chat !== 0
+                                ? qsTr("Choose independent game and voice chat applications. If one closes, its track goes silent. Select it again after restarting.")
+                                : qsTr("Closing a selected source stops recording. If several windows match on startup, choose one again.")
                         }
                         Label {
                             Layout.fillWidth: true
                             visible: gameSources.dirty && app.replayActive && (gameSources.video !== app.sources.window
-                                || gameSources.mode !== app.sources.mode || (gameSources.mode && gameSources.audio !== app.sources.audio))
+                                || gameSources.mode !== app.sources.mode || (gameSources.mode && gameSources.audio !== app.sources.audio)
+                                || gameSources.chat !== app.sources.chat || gameSources.chatVolume !== app.sources.chatVolume)
                             color: window.t.warningColor
                             wrapMode: Text.Wrap
                             text: qsTr("Changing sources starts a new history. Save important clips first.")
@@ -2624,6 +2656,11 @@ ApplicationWindow {
                         SettingRow { visible: app.sources.talkKey > 0 && app.microphoneActive; title: qsTr("Push-to-Talk"); value: app.recordingStats.talking ? qsTr("Talking") : qsTr("Muted") }
                         SettingRow { title: qsTr("Available history"); value: app.replayBufferSeconds.toFixed(1) + qsTr(" seconds") }
                         SettingRow { title: qsTr("Memory used"); value: app.replayMemoryMiB.toFixed(1) + " MiB" }
+                        SettingRow {
+                            visible: app.sources.chat !== 0 && app.replayActive
+                            title: qsTr("Game audio") + " / " + qsTr("Voice chat")
+                            value: Math.round(app.recordingStats.gamePeak * 100) + "% / " + Math.round(app.recordingStats.chatPeak * 100) + "%"
+                        }
                         SettingRow { title: qsTr("System audio"); value: app.audioActive ? app.audioDevice : qsTr("Not recording") }
                         SettingRow { title: qsTr("Microphone"); value: app.microphoneActive ? app.microphoneDevice : qsTr("Not recording") }
                         Label { Layout.fillWidth: true; visible: app.replayError.length > 0; text: app.replayError; color: t.errorColor; wrapMode: Text.Wrap }

@@ -1,5 +1,7 @@
 #include "app/Application.hpp"
 #include <QFileInfo>
+#include <QHash>
+#include <tlhelp32.h>
 #include <algorithm>
 #ifdef DR_HAS_ENCODING
 #include "replay/ReplayEngine.hpp"
@@ -8,6 +10,30 @@
 namespace dr {
 namespace {
 constexpr unsigned talkKeys[] = {0, 'V', 'C', VK_F6, VK_F7, VK_F8, VK_XBUTTON1, VK_XBUTTON2, VK_RCONTROL};
+// WASAPI includes child processes. Do not select overlapping process trees.
+bool disjointSources(DWORD first, DWORD second)
+{
+    if (!first || !second || first == second) return false;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    QHash<DWORD, DWORD> parents;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do { parents.insert(entry.th32ProcessID, entry.th32ParentProcessID); }
+        while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    if (!parents.contains(first) || !parents.contains(second)) return false;
+    const auto separate = [&](DWORD child, DWORD other) {
+        for (auto n = parents.size(); child && n > 0; --n) {
+            child = parents.value(child);
+            if (child == other) return false;
+        }
+        return !child;
+    };
+    return separate(first, second) && separate(second, first);
+}
 bool sameFile(const QString& a, const QString& b) { return !a.compare(b, Qt::CaseInsensitive); }
 }
 
@@ -42,6 +68,8 @@ QVariantMap Application::sources() const
     return {{"window", s.video.backend == CaptureBackend::Wgc ? index(m_windowTarget, s.video.windowPath) : 0},
             {"windowName", QFileInfo(s.video.windowPath).fileName()},
             {"mode", s.audio.processMode}, {"audio", s.audio.processMode ? index(m_audioTarget, s.audio.processPath) : 0},
+            {"chat", s.audio.chatPath.isEmpty() ? 0 : index(m_chatTarget, s.audio.chatPath)},
+            {"chatName", QFileInfo(s.audio.chatPath).fileName()}, {"chatVolume", s.audio.chatVolume},
             {"audioName", QFileInfo(s.audio.processPath).fileName()}, {"talkKey", s.audio.talkKeyIndex},
             {"game", QFileInfo(m_runningGame.path).fileName()}, {"fps", m_runningGame.fps},
             {"mbps", m_runningGame.bitrateMbps}};
@@ -78,17 +106,30 @@ bool Application::resolveSources()
             return false;
         }
         m_audioTarget = selected;
+        if (!s.audio.chatPath.isEmpty()) {
+            const auto chat = findWindow(windows, s.audio.chatPath, m_chatTarget.handle);
+            if (s.audio.processMode != 1 || !chat.valid() || (m_chatTarget.pid && m_chatTarget.pid != chat.pid)
+                || !disjointSources(selected.pid, chat.pid)) {
+                m_recordingError = tr("Choose independent game and voice chat applications in Video.");
+                return false;
+            }
+            m_chatTarget = chat;
+        }
     }
     return true;
 }
 
-bool Application::applySources(int windowIndex, int mode, int audioIndex, int key)
+bool Application::applySources(int windowIndex, int mode, int audioIndex, int key, int chatIndex, int chatVolume)
 {
+    if (chatIndex < 0 || chatIndex > m_windows.size() || (chatIndex && mode != 1)
+        || chatVolume < 0 || chatVolume > 100) return false;
     if (windowIndex < 0 || windowIndex > m_windows.size() || mode < 0 || mode > 2
         || (mode && (audioIndex < 1 || audioIndex > m_windows.size()))
         || key < 0 || key >= int(std::size(talkKeys))) return false;
     const auto window = windowIndex ? m_windows.at(windowIndex - 1) : AppWindow{};
     const auto audio = mode ? m_windows.at(audioIndex - 1) : AppWindow{};
+    const auto chat = chatIndex ? m_windows.at(chatIndex - 1) : AppWindow{};
+    if (chatIndex && (!chat.valid() || !disjointSources(audio.pid, chat.pid))) return false;
     if ((windowIndex && !window.valid()) || (mode && !audio.valid())) return false;
     const auto previous = m_settings.settings();
     auto next = previous;
@@ -96,13 +137,18 @@ bool Application::applySources(int windowIndex, int mode, int audioIndex, int ke
     next.video.windowPath = window.path;
     next.audio.processMode = mode;
     next.audio.processPath = audio.path;
+    next.audio.chatPath = chat.path;
+    next.audio.chatVolume = chatVolume;
     next.audio.talkKeyIndex = key;
     const bool restart = previous.video.backend != next.video.backend || window.handle != m_windowTarget.handle
-        || previous.audio.processMode != mode || audio.handle != m_audioTarget.handle;
+        || previous.audio.processMode != mode || audio.handle != m_audioTarget.handle
+        || chat.handle != m_chatTarget.handle || previous.audio.chatPath != chat.path
+        || (chatIndex && previous.audio.chatVolume != chatVolume);
     m_settings.setSettings(next);
     if (!m_settings.save()) { m_settings.setSettings(previous); return false; }
     m_windowTarget = window;
     m_audioTarget = audio;
+    m_chatTarget = chat;
     const bool active = replayActive();
     bool ok = true;
     // On failure never silently restart the previous, wider source.

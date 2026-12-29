@@ -24,7 +24,7 @@ struct ReplayExportJob {
     std::vector<ReplayPacketPtr> packets;
     VideoStreamInfo streamInfo;
     std::vector<ReplayPacketPtr> audioPackets;
-    std::vector<ReplayPacketPtr> micPackets;
+    std::vector<ReplayPacketPtr> micPackets, chatPackets;
     AudioStreamInfo audioInfo;
     int64_t audioStartPts = 0;
     QString outputDirectory;

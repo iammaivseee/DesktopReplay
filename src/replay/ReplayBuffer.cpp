@@ -156,9 +156,9 @@ void ReplayBuffer::discardAudioBefore(int64_t firstVideoPts, int videoNum, int v
     while (!m_packets.empty() && m_packets.front()->packet->pts < cutoff) popFrontLocked();
 }
 
-void ReplayBuffer::trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mixed, ReplayBuffer* systemOnly)
+void ReplayBuffer::trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mixed, ReplayBuffer* systemOnly, ReplayBuffer* chat)
 {
-    if (!mixed && !systemOnly) {
+    if (!mixed && !systemOnly && !chat) {
         trim(seconds, bytes);
         return;
     }
@@ -167,11 +167,12 @@ void ReplayBuffer::trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mix
     auto first = stats().firstPts;
     const auto pruneAudio = [&](int64_t pts) {
         if (mixed) mixed->discardAudioBefore(pts, m_timeBaseNum, m_timeBaseDen);
+        if (chat) chat->discardAudioBefore(pts, m_timeBaseNum, m_timeBaseDen);
         if (systemOnly) systemOnly->discardAudioBefore(pts, m_timeBaseNum, m_timeBaseDen);
     };
     pruneAudio(first);
     const auto audioBytes = (mixed ? mixed->stats().memoryBytes : 0)
-        + (systemOnly ? systemOnly->stats().memoryBytes : 0);
+        + (systemOnly ? systemOnly->stats().memoryBytes : 0) + (chat ? chat->stats().memoryBytes : 0);
     trim(seconds, !bytes ? 0 : bytes > audioBytes ? bytes - audioBytes : 1);
     const auto next = stats().firstPts;
     if (first != next) pruneAudio(next);

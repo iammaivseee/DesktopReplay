@@ -66,7 +66,7 @@ public:
     // non-GOP-aligned buffer it drops individual packets.
     void trim(double maxDurationSeconds, size_t maxMemoryBytes);
     // Share the live history budget across video, primary and optional microphone AAC.
-    void trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mixed, ReplayBuffer* systemOnly);
+    void trimWithAudio(double seconds, size_t bytes, ReplayBuffer* mixed, ReplayBuffer* systemOnly, ReplayBuffer* chat = nullptr);
 
     // Returns a decodable range covering at least the requested duration. The
     // range always starts with a keyframe and never copies packet payloads.

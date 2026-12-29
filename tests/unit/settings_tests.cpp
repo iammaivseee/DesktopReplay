@@ -33,6 +33,20 @@ TEST(GameSettings, PersistsWindowFilterKeyAndProfile)
     EXPECT_EQ(settingsFromJson({}).audio.talkKeyIndex, 0);
 }
 
+TEST(GameSettings, ChatRequiresIncludeModeAndIndependentGain)
+{
+    auto cfg = defaultSettings();
+    cfg.audio.processMode = 1;
+    cfg.audio.processPath = "C:/Games/App.exe";
+    cfg.audio.chatPath = "C:/Chat/App.exe";
+    cfg.audio.chatVolume = 45;
+    EXPECT_EQ(settingsFromJson(settingsToJson(cfg)).audio, cfg.audio);
+    cfg.audio.processMode = 2;
+    EXPECT_TRUE(settingsFromJson(settingsToJson(cfg)).audio.chatPath.isEmpty());
+    cfg.audio.chatVolume = 180;
+    EXPECT_EQ(settingsFromJson(settingsToJson(cfg)).audio.chatVolume, 100);
+}
+
 TEST(GameSettings, InvalidFiltersFailClosed)
 {
     auto cfg = defaultSettings();

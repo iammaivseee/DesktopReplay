@@ -1,4 +1,4 @@
-#define AppVersion "1.9.1"
+#define AppVersion "1.10.0"
 #ifndef StageDir
 #define StageDir "..\out\installer-stage"
 #endif

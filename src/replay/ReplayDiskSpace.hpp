@@ -21,7 +21,7 @@ inline quint64 estimatedReplayBytes(const ReplayExportJob& job)
                 ? std::numeric_limits<quint64>::max() : total + bytes;
         }
     };
-    add(job.packets); add(job.audioPackets); add(job.micPackets);
+    add(job.packets); add(job.audioPackets); add(job.micPackets); add(job.chatPackets);
     const quint64 overhead = std::max<quint64>(1024 * 1024, (total - job.reservedBytes) / 20);
     return overhead > std::numeric_limits<quint64>::max() - total
         ? std::numeric_limits<quint64>::max() : total + overhead;

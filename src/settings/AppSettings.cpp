@@ -305,6 +305,8 @@ QJsonObject settingsToJson(const AppSettings& settings)
     audio.insert(QStringLiteral("systemAudioEnabled"), settings.audio.systemAudioEnabled);
     audio.insert("processMode", settings.audio.processMode);
     audio.insert("processPath", settings.audio.processPath);
+    audio.insert("chatPath", settings.audio.chatPath);
+    audio.insert("chatVolume", settings.audio.chatVolume);
     audio.insert("talkKeyIndex", settings.audio.talkKeyIndex);
     audio.insert(QStringLiteral("outputDeviceId"), settings.audio.outputDeviceId);
     audio.insert(QStringLiteral("followDefaultDevice"), settings.audio.followDefaultDevice);
@@ -440,6 +442,8 @@ AppSettings settingsFromJson(const QJsonObject& root, QStringList* warnings)
         readBool(audio, QLatin1StringView("systemAudioEnabled"), settings.audio.systemAudioEnabled);
     settings.audio.processMode = audio.value("processMode").toInt();
     settings.audio.processPath = audio.value("processPath").toString();
+    if (settings.audio.processMode == 1) settings.audio.chatPath = audio.value("chatPath").toString();
+    settings.audio.chatVolume = qBound(0, audio.value("chatVolume").toInt(100), 100);
     settings.audio.talkKeyIndex = audio.value("talkKeyIndex").toInt();
     settings.audio.outputDeviceId = readString(audio, QLatin1StringView("outputDeviceId"), settings.audio.outputDeviceId);
     settings.audio.followDefaultDevice =

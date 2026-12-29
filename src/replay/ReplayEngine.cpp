@@ -52,6 +52,9 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
         return fail(QStringLiteral("The replay buffer duration must be positive"));
     }
 
+    if (config.chatPid && (!config.systemAudioEnabled || !config.audioPid ||
+        config.excludeAudioPid || config.chatPid == config.audioPid))
+        return fail(QStringLiteral("Choose two different applications for game and chat"));
     m_config = config;
     m_budget = {};
     setBufferLimits(config.bufferSeconds, config.memoryLimitBytes);
@@ -128,8 +131,8 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
         if (m_audioEncoder) {
             m_audioInfo = m_audioEncoder->streamInfo();
             m_audioMixer = std::make_unique<AudioMixer>(config.audioSampleRate, config.audioChannels);
-            auto startInput = [this, &audioError](bool microphone) {
-                auto& capture = microphone ? m_microphoneCapture : m_audioCapture;
+            auto startInput = [this, &audioError](bool microphone, bool chat = false) {
+                auto& capture = chat ? m_chatCapture : microphone ? m_microphoneCapture : m_audioCapture;
                 auto input = m_inputFactory ? m_inputFactory() : std::make_unique<WasapiLoopback>();
                 if (!input) return;
                 capture = std::make_unique<RecoveringInput>(std::move(input));
@@ -137,19 +140,20 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                 inputConfig.deviceId = microphone ? m_config.microphoneDeviceId : m_config.audioDeviceId;
                 inputConfig.microphone = microphone;
                 if (!microphone) {
-                    inputConfig.processId = m_config.audioPid;
+                    inputConfig.expectedPath = chat ? m_config.chatPath : m_config.audioPath;
+                    inputConfig.processId = chat ? m_config.chatPid : m_config.audioPid;
                     inputConfig.excludeProcess = m_config.excludeAudioPid;
-                    inputConfig.processName = m_config.audioProcessName;
+                    inputConfig.processName = chat ? m_config.chatProcessName : m_config.audioProcessName;
                 }
                 inputConfig.synthesizeSilence = false;
-                auto callback = [this, microphone](const float* samples, int frames, int channels,
+                auto callback = [this, microphone, chat](const float* samples, int frames, int channels,
                                                    int rate, int64_t captureTimeNs) {
                     m_audioCallbacks.fetch_add(1, std::memory_order_relaxed);
                     const int64_t origin = m_videoOriginNs.load(std::memory_order_relaxed);
                     if (origin < 0) return;
                     const int64_t pts = static_cast<int64_t>(
                         static_cast<double>(captureTimeNs - origin) * m_config.audioSampleRate / 1e9);
-                    float gain = std::clamp(m_config.audioVolume, 0, 100) / 100.0f;
+                    float gain = std::clamp(chat ? m_config.chatVolume : m_config.audioVolume, 0, 100) / 100.0f;
                     if (microphone) {
                         // Gate at input time, before the mixer's delayed read.
                         const auto key = m_talkKey.load(std::memory_order_relaxed);
@@ -157,7 +161,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                         m_talking.store(open, std::memory_order_relaxed);
                         gain = open ? 1.0f : 0.0f;
                     }
-                    if (!m_audioMixer->push(microphone ? 1 : 0, samples, frames, channels, rate, pts, gain))
+                    if (!m_audioMixer->push(chat ? 2 : microphone ? 1 : 0, samples, frames, channels, rate, pts, gain))
                         DR_LOG_WARN("Could not resample audio input");
                 };
                 if (!capture->start(inputConfig, [this] { return m_clock.nsecsElapsed(); },
@@ -165,11 +169,11 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                     DR_LOG_WARN("{} capture unavailable: {}", microphone ? "Microphone" : "System audio",
                                 audioError.toStdString());
                     if (microphone) m_microphoneDeviceName = audioError;
-                    else m_audioDeviceName = audioError;
+                    else if (!chat) m_audioDeviceName = audioError;
                     if (inputConfig.processId) capture.reset();
                 } else {
                     if (microphone) m_microphoneDeviceName = capture->deviceName();
-                    else m_audioDeviceName = capture->deviceName();
+                    else if (!chat) m_audioDeviceName = capture->deviceName();
                 }
             };
             if (config.systemAudioEnabled) startInput(false);
@@ -180,6 +184,17 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                 return false;
             }
             if (config.microphoneEnabled) startInput(true);
+            if (config.chatPid) {
+                startInput(false, true);
+                m_chatBuffer = std::make_unique<ReplayBuffer>(1, config.audioSampleRate, false);
+                if (!config.mergeAudio) m_chatEncoder = makeAudioEncoder(*m_chatBuffer, &audioError);
+                if (!m_chatCapture || (!config.mergeAudio && !m_chatEncoder)) {
+                    if (error) *error = audioError;
+                    stop();
+                    m_buffer.reset();
+                    return false;
+                }
+            }
             // The video thread trims these buffers concurrently. Their addresses
             // stay stable when we change the AAC layout without reopening WASAPI.
             if (m_audioCapture && m_microphoneCapture)
@@ -240,6 +255,13 @@ void ReplayEngine::stop()
     if (m_thread.joinable()) m_thread.join();
     m_gpuLoad.stop();
     if (m_audioThread.joinable()) m_audioThread.join();
+    m_chatCapture.reset();
+    if (m_chatEncoder) {
+        QString error;
+        if (!m_chatEncoder->finish(&error)) DR_LOG_WARN("Chat flush failed: {}", error.toStdString());
+        m_chatEncoder.reset();
+    }
+    m_chatBuffer.reset();
     if (m_microphoneCapture) {
         m_microphoneCapture->stop();
         m_microphoneCapture.reset();
@@ -302,7 +324,7 @@ std::unique_ptr<VideoEncoder> ReplayEngine::makeVideoEncoder(ID3D11Device* devic
         if (!m_buffer) return;
         m_buffer->push(packet, m_clock.nsecsElapsed(), 1);
         m_buffer->trimWithAudio(m_duration.load(), m_limitBytes.load(),
-                                m_audioBuffer.get(), m_micOnlyBuffer.get());
+                                m_audioBuffer.get(), m_micOnlyBuffer.get(), m_chatBuffer.get());
     };
     auto encoder = VideoEncoder::create(c, error);
     if (!encoder && !device && m_config.preferredEncoder.isEmpty() && m_config.codec != "h264") {
@@ -441,7 +463,7 @@ bool ReplayEngine::setMergeAudio(bool merge)
     if (m_config.mergeAudio == merge) return true;
     if ((m_config.microphoneEnabled && !microphoneActive())
         || (m_config.systemAudioEnabled && !audioActive())) return false;
-    if (!m_micOnlyBuffer) {
+    if (!m_micOnlyBuffer && !m_chatBuffer) {
         // With a single source the recording already has one AAC track.
         m_config.mergeAudio = merge;
         return true;
@@ -449,8 +471,9 @@ bool ReplayEngine::setMergeAudio(bool merge)
     // Prepare everything first. A failed allocation must leave the live route intact.
     QString error;
     auto primary = makeAudioEncoder(*m_audioBuffer,&error);
-    auto voice = merge ? nullptr : makeAudioEncoder(*m_micOnlyBuffer,&error);
-    if (!primary || (!merge && !voice)) {
+    auto voice = merge || !m_micOnlyBuffer ? nullptr : makeAudioEncoder(*m_micOnlyBuffer,&error);
+    auto chat = merge || !m_chatBuffer ? nullptr : makeAudioEncoder(*m_chatBuffer,&error);
+    if (!primary || (!merge && ((m_micOnlyBuffer && !voice) || (m_chatBuffer && !chat)))) {
         DR_LOG_WARN("Cannot change audio layout: {}", error.toStdString());
         return false;
     }
@@ -462,7 +485,10 @@ bool ReplayEngine::setMergeAudio(bool merge)
     m_audioEncoder.reset();
     m_micOnlyEncoder.reset();
     m_audioBuffer->clear();
-    m_micOnlyBuffer->clear();
+    if (m_micOnlyBuffer) m_micOnlyBuffer->clear();
+    m_chatEncoder.reset();
+    if (m_chatBuffer) m_chatBuffer->clear();
+    m_chatEncoder = std::move(chat);
     {
         std::lock_guard lock(m_mutex);
         // Request a new seek point on the video thread, including during idle
@@ -506,6 +532,7 @@ void ReplayEngine::audioLoop()
                 nextPts = (horizon / block - 20) * block;
                 QString error;
                 if (!m_audioEncoder->resumeAt(nextPts, &error)
+                    || (m_chatEncoder && !m_chatEncoder->resumeAt(nextPts, &error))
                     || (m_micOnlyEncoder && !m_micOnlyEncoder->resumeAt(nextPts, &error))) {
                     DR_LOG_WARN("Cannot resume audio: {}", error.toStdString());
                     m_audioActive.store(false, std::memory_order_relaxed);
@@ -516,6 +543,28 @@ void ReplayEngine::audioLoop()
                 m_audioMixer->readSeparate(nextPts, block, tracks);
                 voice.process(tracks[0], tracks[1]);
                 QString error;
+                if (m_chatCapture) {
+                    if (tracks[2].empty()) tracks[2].assign(size_t(block) * m_config.audioChannels, 0.f);
+                    auto measure = [](const auto& samples, std::atomic<float>& meter) {
+                        float peak = 0;
+                        for (float v : samples) peak = std::max(peak, std::abs(v));
+                        auto previous = meter.load(std::memory_order_relaxed);
+                        while (peak > previous && !meter.compare_exchange_weak(previous, peak, std::memory_order_relaxed)) {}
+                    };
+                    measure(tracks[0], m_gameLevel);
+                    measure(tracks[2], m_chatLevel);
+                    if (m_chatEncoder) {
+                        if (!m_chatEncoder->encode(tracks[2].data(), block, m_config.audioChannels,
+                                                  m_config.audioSampleRate, nextPts, &error)) {
+                            DR_LOG_WARN("Chat encoding failed: {}", error.toStdString());
+                            m_audioActive.store(false);
+                            return;
+                        }
+                    } else {
+                        for (size_t i = 0; i < tracks[0].size(); ++i)
+                            tracks[0][i] = std::clamp(tracks[0][i] + tracks[2][i], -1.f, 1.f);
+                    }
+                }
                 float peak = 0;
                 if (!encodeRecordingAudio(tracks, bool(m_microphoneCapture), m_microphoneVolume.load(),
                                           block, m_config.audioChannels, m_config.audioSampleRate, nextPts,
@@ -546,6 +595,11 @@ void ReplayEngine::pollAudioInputs()
         DR_LOG_INFO("Microphone reconnected without restarting the replay buffer");
     }
     if (!microphoneActive()) m_talking.store(false, std::memory_order_relaxed);
+}
+
+bool ReplayEngine::chatActive() const
+{
+    return m_audioActive.load() && m_chatCapture && m_chatCapture->isRunning();
 }
 
 bool ReplayEngine::microphoneActive() const
@@ -691,12 +745,12 @@ bool ReplayEngine::saveSnapshot(double seconds, const QString& path, QString* er
 
     std::vector<ReplayPacketPtr> snapshot;
     VideoStreamInfo info;
-    std::vector<ReplayPacketPtr> audio, mic;
+    std::vector<ReplayPacketPtr> audio, mic, chat;
     AudioStreamInfo audioInfo;
     int64_t start = 0;
-    if (!createSnapshotWithAudio(seconds, &snapshot, &info, &audio, &audioInfo, &start, error, &mic))
+    if (!createSnapshotWithAudio(seconds, &snapshot, &info, &audio, &audioInfo, &start, error, &mic, &chat))
         return false;
-    return exportSnapshot(snapshot, info, audio, audioInfo, start, path, "mp4", error, mic);
+    return exportSnapshot(snapshot, info, audio, audioInfo, start, path, "mp4", error, mic, chat);
 }
 
 bool ReplayEngine::createSnapshot(double seconds, std::vector<ReplayPacketPtr>* packets,
@@ -710,9 +764,11 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
                                            VideoStreamInfo* streamInfo,
                                            std::vector<ReplayPacketPtr>* audioPackets,
                                            AudioStreamInfo* audioInfo, int64_t* audioStartPts,
-                                           QString* error, std::vector<ReplayPacketPtr>* micPackets) const
+                                           QString* error, std::vector<ReplayPacketPtr>* micPackets,
+                                           std::vector<ReplayPacketPtr>* chatPackets) const
 {
     if (micPackets) micPackets->clear();
+    if (chatPackets) chatPackets->clear();
     if (error != nullptr) {
         error->clear();
     }
@@ -753,6 +809,7 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
         // include encoder latency and must not shift the audio cut.
         const int64_t audioCutoff = snapshot.front()->packet->pts * m_config.audioSampleRate / m_config.fps;
         *audioPackets = m_audioBuffer->snapshotFromPts(audioCutoff);
+        if (chatPackets && m_chatBuffer) *chatPackets = m_chatBuffer->snapshotFromPts(audioCutoff);
         if (micPackets && m_micOnlyBuffer) *micPackets = m_micOnlyBuffer->snapshotFromPts(audioCutoff);
         const auto* last = snapshot.back()->packet;
         const int64_t audioEnd = (last->pts + std::max<int64_t>(1, last->duration))
@@ -760,7 +817,7 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
         std::erase_if(*audioPackets, [audioEnd](const ReplayPacketPtr& stored) {
             return stored->packet->pts + std::max<int64_t>(1, stored->packet->duration) > audioEnd;
         });
-        if (micPackets) std::erase_if(*micPackets, [audioEnd](const ReplayPacketPtr& stored) {
+        for (auto* secondary : {micPackets, chatPackets}) if (secondary) std::erase_if(*secondary, [audioEnd](const ReplayPacketPtr& stored) {
             return stored->packet->pts + std::max<int64_t>(1, stored->packet->duration) > audioEnd;
         });
         const ReplayBufferStats audioStats = m_audioBuffer->stats();
@@ -802,6 +859,7 @@ ReplayBufferStats ReplayEngine::stats() const
     }
     auto result = m_buffer->stats();
     if (m_audioBuffer) result.memoryBytes += m_audioBuffer->stats().memoryBytes;
+    if (m_chatBuffer) result.memoryBytes += m_chatBuffer->stats().memoryBytes;
     if (m_micOnlyBuffer) result.memoryBytes += m_micOnlyBuffer->stats().memoryBytes;
     return result;
 }

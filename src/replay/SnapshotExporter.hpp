@@ -20,7 +20,8 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
                     const std::vector<ReplayPacketPtr>& audioPackets,
                     const AudioStreamInfo& audioInfo, int64_t audioStartPts,
                     const QString& outputPath, const QString& formatName, QString* error,
-                    const std::vector<ReplayPacketPtr>& micPackets = {});
+                    const std::vector<ReplayPacketPtr>& micPackets = {},
+                    const std::vector<ReplayPacketPtr>& chatPackets = {});
 
 // Video-only convenience overload.
 bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,

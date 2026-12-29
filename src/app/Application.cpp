@@ -74,12 +74,14 @@ Application::Application(SettingsManager settings, QObject* parent)
         }
         if (m_replay) {
             m_replay->pollAudioInputs();
+            m_gameMeter = m_replay->gameLevel();
+            m_chatMeter = m_replay->chatLevel();
             m_library.setCapturePressure(m_replay->captureFps()<m_replay->configuredFps());
             if (!m_meterTimer.isActive()) updateMeter();
             updateAudioWarning();
         }
         if (m_replay && m_sampleTime.isValid() && m_sampleTime.elapsed() >= 1900) {
-            if (m_settings.settings().audio.processMode && m_settings.settings().audio.systemAudioEnabled
+            if (m_settings.settings().audio.processMode && m_settings.settings().audio.chatPath.isEmpty() && m_settings.settings().audio.systemAudioEnabled
                 && (!m_replay->audioActive() || processFile(m_audioTarget.pid).compare(m_audioTarget.path, Qt::CaseInsensitive))) {
                 m_recordingError = tr("Application audio ended. Select the source again.");
                 stopRecording();
@@ -392,6 +394,13 @@ bool Application::prepareEncoder(const MonitorInfo& monitor, ID3D11Device* devic
     config.talkKey = talkVirtualKey(settings.audio.talkKeyIndex);
     if (config.systemAudioEnabled && settings.audio.processMode) {
         config.audioPid = m_audioTarget.pid;
+        config.audioPath = m_audioTarget.path;
+        config.chatPath = m_chatTarget.path;
+        if (settings.audio.processMode == 1 && !settings.audio.chatPath.isEmpty()) {
+            config.chatPid = m_chatTarget.pid;
+            config.chatProcessName = QFileInfo(m_chatTarget.path).fileName();
+            config.chatVolume = settings.audio.chatVolume;
+        }
         config.excludeAudioPid = settings.audio.processMode == 2;
         config.audioProcessName = (config.excludeAudioPid ? tr("Except %1") : tr("Only %1"))
             .arg(QFileInfo(m_audioTarget.path).fileName());
@@ -579,6 +588,11 @@ void Application::updateAudioWarning()
     if (mic && system) warning = tr("No microphone or system audio. Check Audio settings.");
     else if (mic) warning = tr("Microphone unavailable. Check Audio settings.");
     else if (system) warning = tr("System audio unavailable. Check Audio settings.");
+    if (m_replay && systemAudioEnabled() && !m_settings.settings().audio.chatPath.isEmpty()
+        && !m_replay->chatActive()) {
+        if (!warning.isEmpty()) warning += " ";
+        warning += tr("Voice chat unavailable. Select the app again in Video.");
+    }
     if (warning == m_audioWarning) return;
     m_audioWarning = warning;
     emit audioWarningChanged();
@@ -964,7 +978,7 @@ void Application::requestSelectiveSave()
     m_selectionTime = QDateTime::currentDateTime();
     if (!m_replay->createSnapshotWithAudio(std::numeric_limits<int>::max(),
             &snapshot->packets, &snapshot->streamInfo, &snapshot->audioPackets,
-            &snapshot->audioInfo, &snapshot->audioStartPts, &error, &snapshot->micPackets)) {
+            &snapshot->audioInfo, &snapshot->audioStartPts, &error, &snapshot->micPackets, &snapshot->chatPackets)) {
         emit replaySaveFinished(false, tr("Snapshot failed: %1").arg(error), {});
         return;
     }
@@ -1098,7 +1112,7 @@ QVariantMap Application::recordingStats() const
 {
 #ifdef DR_HAS_ENCODING
     if (m_replay) {
-        return {{"privateMiB",m_privateMiB}, {"retainedMiB",ReplayBuffer::retainedBytes()/1048576.0},
+        return {{"gamePeak",m_gameMeter},{"chatPeak",m_chatMeter},{"privateMiB",m_privateMiB}, {"retainedMiB",ReplayBuffer::retainedBytes()/1048576.0},
                 {"talking", m_replay->talkActive()}, {"limitMiB", int(m_replay->effectiveLimit() >> 20)},
                 {"total", m_replay->totalGpuLoad()}, {"load", m_replay->externalGpuLoad()}, {"target", m_replay->captureFps()},
                 {"fresh",m_freshFps}, {"repeated",std::max(0.0,m_encodedFps-m_freshFps)}, {"path",m_replay->framePath()},
@@ -1109,7 +1123,7 @@ QVariantMap Application::recordingStats() const
                 {"restarts", qulonglong(m_replay->encoderRestarts())}};
     }
 #endif
-    return {{"privateMiB",0.0}, {"retainedMiB",0.0}, {"talking", false}, {"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
+    return {{"gamePeak",0.0},{"chatPeak",0.0},{"privateMiB",0.0}, {"retainedMiB",0.0}, {"talking", false}, {"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
             {"fresh",0.0}, {"repeated",0.0}, {"path",0}, {"activeFps",0}, {"queueLimited",false}, {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
 }
 
@@ -1310,12 +1324,12 @@ bool Application::saveReplay(double seconds)
     // the queue must not move the end of the clip.
     std::vector<ReplayPacketPtr> packets;
     VideoStreamInfo streamInfo;
-    std::vector<ReplayPacketPtr> audioPackets, micPackets;
+    std::vector<ReplayPacketPtr> audioPackets, micPackets, chatPackets;
     AudioStreamInfo audioInfo;
     int64_t audioStartPts = 0;
     QString error;
     if (!m_replay->createSnapshotWithAudio(seconds, &packets, &streamInfo, &audioPackets,
-                                           &audioInfo, &audioStartPts, &error, &micPackets)) {
+                                           &audioInfo, &audioStartPts, &error, &micPackets, &chatPackets)) {
         DR_LOG_WARN("Replay snapshot failed: {}", error.toStdString());
         emit replaySaveFinished(false, tr("Snapshot failed: %1").arg(error), QString());
         return false;
@@ -1326,6 +1340,7 @@ bool Application::saveReplay(double seconds)
     job.streamInfo = streamInfo;
     job.audioPackets = std::move(audioPackets);
     job.micPackets = std::move(micPackets);
+    job.chatPackets = std::move(chatPackets);
     job.audioInfo = audioInfo;
     job.audioStartPts = audioStartPts;
     job.requestedSeconds = seconds;

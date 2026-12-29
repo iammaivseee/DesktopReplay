@@ -57,7 +57,9 @@ struct ReplayEngineConfig {
     size_t memoryLimitBytes = 0;
 
     bool systemAudioEnabled = false;
-    unsigned audioPid = 0;
+    unsigned audioPid = 0, chatPid = 0;
+    int chatVolume = 100;
+    QString chatProcessName, chatPath, audioPath;
     bool excludeAudioPid = false;
     QString audioProcessName;
     unsigned talkKey = 0;
@@ -135,7 +137,8 @@ public:
                                  VideoStreamInfo* streamInfo,
                                  std::vector<ReplayPacketPtr>* audioPackets,
                                  AudioStreamInfo* audioInfo, int64_t* audioStartPts,
-                                 QString* error, std::vector<ReplayPacketPtr>* micPackets = nullptr) const;
+                                 QString* error, std::vector<ReplayPacketPtr>* micPackets = nullptr,
+                                 std::vector<ReplayPacketPtr>* chatPackets = nullptr) const;
 
     ReplayBufferStats stats() const;
     QString encoderName() const;
@@ -144,7 +147,10 @@ public:
     bool isRunning() const { return m_running.load(std::memory_order_relaxed); }
     uint64_t freshFrames() const { return m_freshFrames.load(std::memory_order_relaxed); }
     bool audioActive() const;
+    bool chatActive() const;
     QString audioDeviceName() const;
+    float gameLevel() const { return m_gameLevel.exchange(0.f); }
+    float chatLevel() const { return m_chatLevel.exchange(0.f); }
     float microphoneLevel() const { return m_micLevel.exchange(0.0f); }
     void setMicrophoneVolume(int percent) { m_microphoneVolume.store(percent, std::memory_order_relaxed); }
     bool setMergeAudio(bool merge);
@@ -182,7 +188,9 @@ private:
 
     std::unique_ptr<ReplayBuffer> m_audioBuffer;
     std::unique_ptr<AudioEncoder> m_audioEncoder;
-    std::unique_ptr<ReplayBuffer> m_micOnlyBuffer;
+    std::unique_ptr<ReplayBuffer> m_micOnlyBuffer, m_chatBuffer;
+    std::unique_ptr<AudioEncoder> m_chatEncoder;
+    std::unique_ptr<RecoveringInput> m_chatCapture;
     std::unique_ptr<AudioEncoder> m_micOnlyEncoder;
     InputFactory m_inputFactory;
     std::unique_ptr<RecoveringInput> m_audioCapture;
@@ -216,7 +224,7 @@ private:
     std::atomic<int64_t> m_throttleUntil{0};
     std::atomic<bool> m_idle{false};
     std::atomic<bool> m_audioActive{false};
-    mutable std::atomic<float> m_micLevel{0.0f};
+    mutable std::atomic<float> m_micLevel{0.0f}, m_gameLevel{0.f}, m_chatLevel{0.f};
     std::atomic<unsigned> m_talkKey{0};
     std::atomic<bool> m_talking{false};
     std::atomic<int> m_microphoneVolume{100};

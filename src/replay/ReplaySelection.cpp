@@ -71,6 +71,7 @@ ReplayExportJob selectFrozenReplay(const ReplayExportJob& snapshot, double secon
     // In separate mode the primary AAC stream contains no microphone samples.
     if (audio != ReplayAudioChoice::Silent) {
         selectAudio(snapshot.audioPackets, result.audioPackets);
+        selectAudio(snapshot.chatPackets, result.chatPackets);
         if (audio == ReplayAudioChoice::Both) selectAudio(snapshot.micPackets, result.micPackets);
     }
     return result;

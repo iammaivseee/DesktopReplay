@@ -2,6 +2,11 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Game audio</source><translation>Звук игры</translation></message>
+        <message><source>Voice chat</source><translation>Голосовой чат</translation></message>
+        <message><source>Select a separate application. Disable audio merging in Audio to save separate tracks.</source><translation>Выберите отдельное приложение. Для раздельных дорожек выключите объединение в разделе «Звук».</translation></message>
+        <message><source>Chat volume (%)</source><translation>Громкость чата (%)</translation></message>
+        <message><source>Choose independent game and voice chat applications. If one closes, its track goes silent. Select it again after restarting.</source><translation>Выберите независимые приложения для игры и чата. После закрытия приложения его дорожка замолчит. После перезапуска выберите его заново.</translation></message>
         <message><source>Replay ring</source><translation>Кольцевой буфер</translation></message>
         <message><source>Held outside the ring by saves</source><translation>Данные сохранений вне буфера</translation></message>
         <message><source>Process private memory</source><translation>Частная память процесса</translation></message>
@@ -1014,6 +1019,8 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Voice chat unavailable. Select the app again in Video.</source><translation>Чат недоступен. Заново выберите приложение в разделе «Видео».</translation></message>
+        <message><source>Choose independent game and voice chat applications in Video.</source><translation>Выберите независимые приложения игры и чата в разделе «Видео».</translation></message>
         <message><source>Low memory. Choose a shorter replay or wait for the current save to finish.</source><translation>Мало памяти. Выберите повтор покороче или дождитесь окончания сохранения.</translation></message>
         <message><source>Capture slowed while waiting for a free surface.</source><translation>Захват замедлен в ожидании свободной поверхности GPU.</translation></message>
         <message><source>Recording is stopped.</source><translation>Запись остановлена.</translation></message>
