@@ -18,6 +18,7 @@
 #include <QProcess>
 #include <QMediaPlayer>
 #include <QVideoSink>
+#include <QPointer>
 #include <QVideoFrame>
 #include <QAudioOutput>
 #include <QMouseEvent>
@@ -44,6 +45,10 @@ static QQuickItem* visualChild(QQuickItem* parent, const QString& name, bool hid
         if (auto* match = visualChild(item, name, hidden)) return match;
     return nullptr;
 }
+
+#ifdef DR_HAS_ENCODING
+#include "TestSync.hpp"
+#endif
 
 int main(int argc, char** argv)
 {
@@ -109,6 +114,10 @@ int main(int argc, char** argv)
     engine.load(QUrl("qrc:/Main.qml"));
     CHECK_UI(!engine.rootObjects().isEmpty());
     auto* window = engine.rootObjects().first();
+#ifdef DR_HAS_ENCODING
+    if (qt.arguments().contains("--sync"))
+        return testSync(qt, app, directory, qobject_cast<QQuickWindow*>(window));
+#endif
     auto preview = [&](const QString& name) {
         if (previews.isEmpty()) return true;
         auto* view = qobject_cast<QQuickWindow*>(window);
@@ -445,6 +454,9 @@ int main(int argc, char** argv)
         auto* editingWindow = qobject_cast<QQuickWindow*>(window);
         editingWindow->resize(760,540);
         CHECK_UI(preview("editor-small"));
+        app.themeManager()->setMode("light");
+        CHECK_UI(preview("editor-small-light"));
+        app.themeManager()->setMode("dark");
         auto* exportDialog = window->findChild<QObject*>("exportDialog");
         CHECK_UI(exportDialog && QMetaObject::invokeMethod(exportDialog,"open"));
         CHECK_UI(preview("export-dialog"));

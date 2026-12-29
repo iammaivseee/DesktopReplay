@@ -1545,7 +1545,7 @@ ApplicationWindow {
                             function sync(force) {
                                 if (!ready) return
                                 if (!player.playing && aux.playing) aux.pause()
-                                if (force || Math.abs(aux.position-player.position)>95)
+                                if (force || Math.abs(aux.position-player.position)>80)
                                     aux.position = player.position
                                 if (player.playing && !aux.playing && player.position < aux.duration) aux.play()
                             }
@@ -1571,13 +1571,16 @@ ApplicationWindow {
                                 target: player
                                 function onPlayingChanged() { follower.sync(true) }
                             }
-                            Timer {
-                                interval: 400; repeat: true; running: player.playing && follower.ready
-                                onTriggered: follower.sync(false)
-                            }
+                        }
+                    }
+                    function syncReaders(force) {
+                        for (let i = 0; i < followers.count; ++i) {
+                            const reader = followers.itemAt(i)
+                            if (reader) reader.sync(force)
                         }
                     }
                     function togglePlay() { if (player.playing) player.pause(); else player.play() }
+                    property bool seeking: false
                     function seek(ms) {
                         showCover = false
                         still = ""
@@ -1585,14 +1588,11 @@ ApplicationWindow {
                         if (!player.playing) holdFrame.restart()
                         app.library.cancelPoster()
                         if (player.playbackState === MediaPlayer.StoppedState) player.pause()
+                        seeking = true
                         player.position = Math.max(0, Math.min(player.duration, Math.round(ms)))
-                        // Explicit seeks and ripple cuts must not wait for the drift timer.
-                        if (player.playing) {
-                            for (let i = 0; i < followers.count; ++i) {
-                                const reader = followers.itemAt(i)
-                                if (reader) reader.sync(true)
-                            }
-                        }
+                        seeking = false
+                        // A paused seek has no drift timer. Move all ready readers now.
+                        syncReaders(true)
                     }
                     function step(forward) {
                         player.pause()
@@ -1801,7 +1801,10 @@ ApplicationWindow {
                                 }
                                 videoOutput: preview
                                 audioOutput: AudioOutput { id: sound; objectName: "playerSound"; volume: gallery.monitorGain(0,player.position) }
-                                onPositionChanged: gallery.skipRemoved()
+                                onPositionChanged: {
+                                    gallery.skipRemoved()
+                                    if (playing && !gallery.seeking && followers.count) gallery.syncReaders(false)
+                                }
                                 onDurationChanged: if (duration > 0 && !gallery.cutOut) gallery.cutOut = duration
                                 onPlayingChanged: if (playing) {
                                     gallery.showCover = false
@@ -2261,8 +2264,11 @@ ApplicationWindow {
                                         color: "#443a98ff"; border.color: "#62b9ff"
                                     }
                                     Rectangle {
-                                        x: player.position/desk.dur*lanes.contentWidth; width: 2; height: desk.rows*desk.rowH+24
-                                        color: window.t.accentColor
+                                        // Keep a contrasting edge over bright video, waveforms and dark lanes.
+                                        x: Math.max(0, Math.min(lanes.contentWidth-width, player.position/desk.dur*lanes.contentWidth-2))
+                                        width: 4; height: desk.rows*desk.rowH+24
+                                        color: "#101820"
+                                        Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 2; height: parent.height; color: "#76d6ff" }
                                     }
                                     MouseArea {
                                         id: timelineMouse
