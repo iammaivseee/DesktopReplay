@@ -174,6 +174,7 @@ void ReplayLibrary::setDirectory(const QString& path)
     ++m_generation;
     m_indexer.clear();
     m_path = path;
+    m_sequence.setRoot(path);
     m_root.clear();
     m_favorites = QSettings("DesktopReplay","Gallery").value("favorites").toStringList();
     m_clips.clear();
@@ -222,6 +223,7 @@ void ReplayLibrary::refresh()
     m_indexer.clear();
     m_indexer.setMaxThreadCount(1);
     const auto root = m_path.isEmpty() ? QString() : QDir(m_path).canonicalPath();
+    m_sequence.setRoot(root);
     if (root != m_root) {
         m_root = root;
         m_files.clear();

@@ -35,6 +35,7 @@
 #include "TestAudio.hpp"
 #include "TestMontage.hpp"
 #include "TestRecording.hpp"
+#include "TestSequence.hpp"
 #endif
 #include <cstdio>
 
@@ -127,6 +128,7 @@ int main(int argc, char** argv)
     }
 
 #ifdef DR_HAS_ENCODING
+    if (qt.arguments().contains("--sequence")) return fixture::sequenceTest();
     if (qt.arguments().contains("--early-save")) return fixture::earlySave();
     if (qt.arguments().contains("--audio-recovery")) return fixture::recordingRecovery();
     if (qt.arguments().contains("--chat-modes")) return fixture::recordingModes(true);
@@ -467,6 +469,15 @@ int main(int argc, char** argv)
         CHECK_UI(waitUntil([&]{ return player->property("position").toInt() > 150; }));
         CHECK_UI(QMetaObject::invokeMethod(player, "pause"));
         CHECK_UI(preview("player"));
+        auto* seq = qobject_cast<dr::Sequence*>(lib->sequence());
+        CHECK_UI(seq && QMetaObject::invokeMethod(gallery,"addClip"));
+        CHECK_UI(waitUntil([&]{return seq->progress()<0 && seq->items().size()==1;}));
+        auto* sequencePanel=window->findChild<QObject*>("sequencePanel");
+        CHECK_UI(sequencePanel && sequencePanel->property("visible").toBool());
+        CHECK_UI(preview("sequence"));
+        CHECK_UI(QMetaObject::invokeMethod(sequencePanel,"close"));
+        seq->undo();
+        CHECK_UI(!seq->dirty());
         const auto selected = lib->clips().first().toMap()["name"].toString();
         CHECK_UI(QMetaObject::invokeMethod(gallery,"startEditing"));
         auto* edit = qobject_cast<dr::Timeline*>(lib->editor());

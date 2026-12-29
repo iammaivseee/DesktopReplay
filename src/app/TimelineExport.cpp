@@ -113,6 +113,20 @@ QStringList Timeline::arguments(bool preview, bool mix, bool mkv, int solo) cons
     QStringList args{"-nostdin","-n","-v","error","-nostats","-progress","pipe:1","-threads","1",
                      "-filter_complex_threads","1","-protocol_whitelist","file","-i",m_file.absoluteFilePath()};
     if (!graph.isEmpty()) args << "-filter_complex" << graph.join(';');
+    QStringList points;
+    for (const auto& marker : m_markers) {
+        const int at = marker.toInt();
+        int shifted = at;
+        for (const auto& value : cuts) {
+            const auto cut = value.toMap();
+            if (cut["target"].toInt()!=-1 || cut["a"].toInt()>at) continue;
+            if (at < cut["b"].toInt()) { shifted=-1; break; }
+            shifted-=cut["b"].toInt()-cut["a"].toInt();
+        }
+        if (shifted>=0) points << QString::number(shifted);
+    }
+    if (!m_markers.isEmpty())
+        args << "-metadata" << (points.isEmpty() ? QString("comment=") : "comment=DesktopReplay/1,"+points.join(','));
     args << maps << codecs << "-t" << seconds(length()) << "-f" << (mkv ? "matroska" : "mp4");
     return args;
 }

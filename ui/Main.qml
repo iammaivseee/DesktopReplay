@@ -115,9 +115,9 @@ ApplicationWindow {
         if (pageDirty()) { pendingPage = page; unsavedDialog.open() } else currentPage = page
     }
     readonly property string installBlockReason: {
-        if (app.replayPendingExports > 0 || app.library.progress >= 0 || app.library.editor.progress >= 0)
+        if (app.replayPendingExports > 0 || app.library.progress >= 0 || app.library.editor.progress >= 0 || app.library.sequence.progress >= 0)
             return qsTr("Wait for saving, trimming or export to finish before installing.")
-        if (window.editing && app.library.editor.dirty)
+        if ((window.editing && app.library.editor.dirty) || app.library.sequence.dirty)
             return qsTr("Save your project or discard your edits before installing.")
         if (app.selectiveSaveSeconds > 0)
             return qsTr("Save the selected replay or close the duration menu first.")
@@ -1310,8 +1310,232 @@ ApplicationWindow {
                     objectName: "galleryPage"
                     spacing: window.editing ? 5 : 12
                     readonly property var editor: app.library.editor
+                    readonly property var sequence: app.library.sequence
+                    function addClip() {
+                        if (!selected || !sequence.append(selected.name, cutIn, cutOut >= player.duration ? 0 : cutOut)) {
+                            report(false, qsTr("Cannot add clip"))
+                            return
+                        }
+                        sequencePanel.index = sequence.items.length
+                        sequencePanel.open()
+                    }
+                    Connections {
+                        target: gallery.sequence
+                        function onNotice(message, ok) {
+                            sequencePanel.info = message
+                            if (ok) app.library.refresh()
+                        }
+                    }
+                    Dialog {
+                        id: sequencePanel
+                        objectName: "sequencePanel"
+                        modal: true
+                        parent: Overlay.overlay
+                        anchors.centerIn: parent
+                        width: Math.min(1030, window.width-24)
+                        height: Math.min(580, window.height-24)
+                        title: qsTr("Sequence") + (gallery.sequence.dirty ? " *" : "")
+                        property int index: 0
+                        property string info: ""
+                        property real zoom: 1
+                        readonly property var seq: gallery.sequence
+                        readonly property var rows: seq.items
+                        readonly property var row: rows[index] || null
+                        readonly property bool ready: seq.progress < 0
+                        function check(ok) { info = ok ? "" : qsTr("Check the selected clip or project.") }
+                        function move(to) {
+                            if (seq.move(index,to)) index=to
+                        }
+                        function dropItem() {
+                            if (seq.remove(index)) index=Math.max(0,Math.min(index,rows.length-1))
+                        }
+                        function splitHere() {
+                            if (seq.split(index, Math.round(positionSlider.value))) ++index
+                        }
+                        onRowChanged: if (row && positionSlider) positionSlider.value = row.in
+                        onOpened: info = ""
+                        Dialog {
+                            id: clearSequence
+                            title: qsTr("Discard changes and start a new sequence?")
+                            modal: true
+                            anchors.centerIn: parent
+                            standardButtons: Dialog.Yes | Dialog.No
+                            onAccepted: { sequencePanel.seq.clearProject(); sequencePanel.index=0 }
+                        }
+                        Shortcut {
+                            sequence: "Delete"
+                            enabled: sequencePanel.visible && sequencePanel.ready && !!sequencePanel.row
+                                && !(window.activeFocusItem && window.activeFocusItem.inputMethodComposing !== undefined)
+                            onActivated: sequencePanel.dropItem()
+                        }
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                enabled: sequencePanel.ready
+                                ActionButton {
+                                    text: qsTr("New")
+                                    onClicked: {
+                                        if (sequencePanel.seq.dirty) clearSequence.open()
+                                        else { sequencePanel.seq.clearProject(); sequencePanel.index=0 }
+                                    }
+                                }
+                                ActionButton {
+                                    text: qsTr("Open sequence")
+                                    enabled: !sequencePanel.seq.dirty
+                                    onClicked: { sequencePanel.check(sequencePanel.seq.load()); sequencePanel.index=0 }
+                                }
+                                ActionButton {
+                                    text: qsTr("Save sequence")
+                                    enabled: sequencePanel.rows.length>0
+                                    onClicked: sequencePanel.check(sequencePanel.seq.save())
+                                }
+                                PlayerButton { symbol: "undo"; label: qsTr("Undo"); enabled: sequencePanel.seq.canUndo; onClicked: {
+                                    sequencePanel.seq.undo()
+                                    sequencePanel.index = Math.max(0,Math.min(sequencePanel.index,sequencePanel.rows.length-1))
+                                } }
+                                Item { Layout.fillWidth: true }
+                                ActionButton { text: qsTr("Back to gallery"); onClicked: sequencePanel.close() }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                color: window.t.textSecondary
+                                wrapMode: Text.Wrap
+                                text: sequencePanel.rows.length ? sequencePanel.seq.summary
+                                    : qsTr("Select a replay in the gallery and add it to the sequence.")
+                            }
+                            ListView {
+                                id: sequenceStrip
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 100
+                                orientation: ListView.Horizontal
+                                model: sequencePanel.rows
+                                enabled: sequencePanel.ready
+                                clip: true
+                                spacing: 4
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.horizontal: ScrollBar {}
+                                delegate: Rectangle {
+                                    required property int index
+                                    required property var modelData
+                                    width: Math.max(124,Math.min(500,sequenceStrip.width*(modelData.out-modelData.in) / Math.max(1,gallery.sequence.duration)*sequencePanel.zoom))
+                                    height: 85
+                                    color: index===sequencePanel.index ? window.t.controlPressedBackground : window.t.surfaceBackground
+                                    border.color: modelData.missing ? window.t.errorColor : index===sequencePanel.index ? window.t.accentColor : window.t.borderColor
+                                    radius: 5
+                                    ColumnLayout {
+                                        anchors.fill: parent; anchors.margins: 9
+                                        Label { text: (index+1)+"  ·  "+gallery.clock(modelData.out-modelData.in); color: window.t.accentColor }
+                                        Label { text: modelData.name; textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideMiddle; color: window.t.textPrimary }
+                                        Label { text: modelData.missing ? qsTr("Source missing") : modelData.width+" × "+modelData.height+"   "+modelData.fps+" FPS"; font.pixelSize: 11; color: window.t.textSecondary }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                        preventStealing: true
+                                        property real startX
+                                        property real offset
+                                        onPressed: function(e) {
+                                            startX = mapToItem(sequenceStrip,e.x,0).x
+                                            offset = sequenceStrip.contentX
+                                            if (e.button===Qt.LeftButton) sequencePanel.index=index
+                                        }
+                                        onPositionChanged: function(e) {
+                                            if (pressedButtons & Qt.MiddleButton) {
+                                                const delta = mapToItem(sequenceStrip,e.x,0).x-startX
+                                                sequenceStrip.contentX=Math.max(0,Math.min(sequenceStrip.contentWidth-sequenceStrip.width,offset-delta))
+                                            }
+                                        }
+                                        onReleased: function(e) {
+                                            if (e.button!==Qt.LeftButton) return
+                                            const dest=sequenceStrip.indexAt(mapToItem(sequenceStrip.contentItem,e.x,0).x,25)
+                                            if (dest>=0 && dest!==index) sequencePanel.move(dest)
+                                        }
+                                        onWheel: function(e) { sequencePanel.zoom=Math.max(0.5,Math.min(10,sequencePanel.zoom*Math.pow(1.25,e.angleDelta.y/120))); e.accepted=true }
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                visible: !!sequencePanel.row
+                                enabled: sequencePanel.ready
+                                Layout.fillWidth: true
+                                RowLayout {
+                                    ActionButton { text: "←"; enabled: sequencePanel.index>0; onClicked: sequencePanel.move(sequencePanel.index-1) }
+                                    ActionButton { text: "→"; enabled: sequencePanel.index+1<sequencePanel.rows.length; onClicked: sequencePanel.move(sequencePanel.index+1) }
+                                    PlayerButton { symbol: "delete"; label: qsTr("Delete fragment (Delete)"); onClicked: sequencePanel.dropItem() }
+                                    Item { Layout.fillWidth: true }
+                                    Label { text: gallery.clock(positionSlider.value); color: window.t.textPrimary }
+                                    PlayerButton { symbol: "in"; label: qsTr("Set start"); onClicked: sequencePanel.check(gallery.sequence.trim(sequencePanel.index,Math.round(positionSlider.value),sequencePanel.row.out)) }
+                                    PlayerButton { symbol: "cut"; label: qsTr("Split at cursor"); onClicked: sequencePanel.splitHere() }
+                                    PlayerButton { symbol: "out"; label: qsTr("Set end"); onClicked: sequencePanel.check(gallery.sequence.trim(sequencePanel.index,sequencePanel.row.in,Math.round(positionSlider.value))) }
+                                    ActionButton { text: qsTr("Reset"); onClicked: gallery.sequence.trim(sequencePanel.index,0,sequencePanel.row.duration) }
+                                }
+                                ThemedSlider {
+                                    id: positionSlider
+                                    Layout.fillWidth: true
+                                    from: 0; to: sequencePanel.row ? sequencePanel.row.duration : 1
+                                    value: sequencePanel.row ? sequencePanel.row.in : 0
+                                    Accessible.name: qsTr("Clip position")
+                                }
+                                RowLayout {
+                                    Label {
+                                        text: sequencePanel.row ? gallery.clock(sequencePanel.row.in)+" — "+gallery.clock(sequencePanel.row.out) : ""
+                                        color: window.t.textPrimary
+                                    }
+                                    ThemedComboBox {
+                                        visible: sequencePanel.row && sequencePanel.row.markers.length>0
+                                        model: sequencePanel.row ? sequencePanel.row.markers.map(ms => "⚑ "+gallery.clock(ms)) : []
+                                        onActivated: function(i) { positionSlider.value=sequencePanel.row.markers[i] }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    ActionButton {
+                                        visible: !!sequencePanel.row && sequencePanel.row.missing && !!gallery.selected
+                                        text: qsTr("Link selected replay")
+                                        onClicked: sequencePanel.check(gallery.sequence.relink(sequencePanel.index,gallery.selected.name))
+                                    }
+                                    ThemedComboBox {
+                                        id: seqTrack
+                                        visible: count>0
+                                        model: sequencePanel.row ? sequencePanel.row.roles.map(x=> x==="Voice chat" ? qsTr("Voice chat") : x==="Microphone" ? qsTr("Microphone") : x==="Game" ? qsTr("Game audio") : x) : []
+                                    }
+                                    ThemedSpinBox {
+                                        visible: seqTrack.count>0
+                                        from: 0; to: 200; editable: true
+                                        value: sequencePanel.row && seqTrack.currentIndex>=0 ? (sequencePanel.row.gains[seqTrack.currentIndex] ?? 100) : 100
+                                        onValueModified: gallery.sequence.gain(sequencePanel.index,seqTrack.currentIndex,value)
+                                        Accessible.name: qsTr("Volume (%)")
+                                    }
+                                }
+                            }
+                            Item { Layout.fillHeight: true }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                color: window.t.textSecondary
+                                textFormat: Text.PlainText
+                                text: sequencePanel.info || (!sequencePanel.rows.length ? "" : sequencePanel.seq.copy
+                                    ? qsTr("MKV · Compatible full clips will be copied without re-encoding.")
+                                    : qsTr("MKV · Re-encode to the video settings of the first clip. Missing audio tracks will be filled with silence."))
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                ProgressBar { Layout.fillWidth: true; visible: !sequencePanel.ready; from:0; to:100; value: gallery.sequence.progress }
+                                Label { visible: !sequencePanel.ready; color: window.t.textPrimary; text: gallery.sequence.progress+"%" }
+                                ActionButton { visible: !sequencePanel.ready; text: qsTr("Cancel"); onClicked: gallery.sequence.cancel() }
+                                Item { Layout.fillWidth: true; visible: sequencePanel.ready }
+                                ActionButton {
+                                    visible: sequencePanel.ready; prominent: true; text: qsTr("Export sequence")
+                                    enabled: sequencePanel.rows.length>0 && !sequencePanel.rows.some(r => r.missing)
+                                    onClicked: sequencePanel.check(gallery.sequence.render())
+                                }
+                            }
+                        }
+                    }
+
                     property string previewFile: ""
                     property bool preparing: false
+                    property bool includeExport: false
                     property int resumeMs: 0
                     property bool resumePending: false
                     function renderEdit(preview,solo) {
@@ -1319,6 +1543,7 @@ ApplicationWindow {
                         feedback = ""
                         resumeMs = player.position
                         preparing = preview
+                        if (preview) includeExport = false
                         if (!editor.render(preview,preview || exportMode.currentIndex === 1,!preview && exportType.currentIndex===1,solo)) {
                             preparing = false
                             if (!feedback) report(false,qsTr("Cannot start export. Refresh the recording."))
@@ -1336,16 +1561,25 @@ ApplicationWindow {
                             if (error) gallery.report(false,error)
                             else if (!isPreview) {
                                 app.library.refresh()
-                                gallery.report(true,qsTr("Saved") + "   " + decodeURIComponent(file.toString().split("/").pop()))
+                                const name = decodeURIComponent(file.toString().split("/").pop())
+                                gallery.report(true,qsTr("Saved") + "   " + name)
+                                if (gallery.includeExport) {
+                                    if (gallery.sequence.append(name)) {
+                                        sequencePanel.index = gallery.sequence.items.length
+                                        sequencePanel.open()
+                                    } else gallery.report(false,qsTr("Cannot add clip"))
+                                }
                             } else if (gallery.preparing) {
                                 gallery.showCover = false
                                 gallery.previewFile = file.toString()
                             }
+                            gallery.includeExport = false
                             gallery.preparing = false
                         }
                     }
                     Dialog {
                         id: exportDialog
+                        onOpened: includeCopy.checked = false
                         objectName: "exportDialog"
                         modal: true
                         anchors.centerIn: parent
@@ -1357,6 +1591,11 @@ ApplicationWindow {
                             Label {
                                 text: gallery.clock(editor.length) + "   ·   " + qsTr("Approx. %1 MiB").arg(editor.estimate.toFixed(1))
                                 color: window.t.textPrimary
+                            }
+                            CheckBox {
+                                id: includeCopy
+                                enabled: gallery.sequence.progress < 0
+                                text: qsTr("Add exported copy to sequence")
                             }
                             ThemedComboBox { id: exportType; Layout.fillWidth: true; model: ["MP4","MKV"] }
                             ThemedComboBox {
@@ -1375,7 +1614,7 @@ ApplicationWindow {
                             RowLayout {
                                 Item { Layout.fillWidth: true }
                                 ActionButton { text: qsTr("Cancel"); onClicked: exportDialog.close() }
-                                ActionButton { text: qsTr("Export"); prominent: true; onClicked: { exportDialog.close(); gallery.renderEdit(false,-1) } }
+                                ActionButton { text: qsTr("Export"); prominent: true; onClicked: { gallery.includeExport = includeCopy.checked; exportDialog.close(); gallery.renderEdit(false,-1) } }
                             }
                         }
                     }
@@ -1517,7 +1756,7 @@ ApplicationWindow {
                         }
                     }
                     property var selected: null
-                    readonly property bool shortcuts: !!selected && !recoverEdit.visible && !(window.activeFocusItem && window.activeFocusItem.inputMethodComposing !== undefined) && !guide.visible && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
+                    readonly property bool shortcuts: !!selected && !sequencePanel.visible && !recoverEdit.visible && !(window.activeFocusItem && window.activeFocusItem.inputMethodComposing !== undefined) && !guide.visible && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
                         && !(window.activeFocusItem instanceof TextInput) && !(window.activeFocusItem instanceof TextEdit)
                         && !updateDialog.visible && !unsavedDialog.visible && !durationDialog.visible
                     property real masterVolume: 0.6
@@ -1706,6 +1945,10 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         visible: !window.editing && !window.galleryFull
                         Label { Layout.fillWidth: true; text: qsTr("Gallery"); color: window.t.textPrimary; font.pixelSize: 28; font.weight: Font.DemiBold }
+                        ActionButton {
+                            text: qsTr("Sequence") + (gallery.sequence.progress>=0 ? " · "+gallery.sequence.progress+"%" : gallery.sequence.items.length ? " · "+gallery.sequence.items.length : "")
+                            onClicked: sequencePanel.open()
+                        }
                         ActionButton { text: qsTr("Refresh"); onClicked: app.library.refresh() }
                         ActionButton { text: qsTr("Open folder"); onClicked: app.openOutputFolder() }
                     }
@@ -2044,6 +2287,7 @@ ApplicationWindow {
                                     enabled: player.hasVideo && player.duration > 0
                                     onClicked: gallery.startEditing()
                                 }
+                                ActionButton { text: qsTr("+ Sequence"); enabled: player.hasVideo && gallery.sequence.progress<0; onClicked: gallery.addClip() }
                                 ActionButton { text: qsTr("Rename"); onClicked: editClip.begin(false) }
                                 ActionButton { text: qsTr("Delete"); onClicked: editClip.begin(true) }
                             }

@@ -902,7 +902,7 @@ bool Application::chooseRecordingDirectory()
 
 bool Application::setRecordingDirectory(const QString& path)
 {
-    if (!QDir::isAbsolutePath(path) || !QFileInfo(path).isDir() || m_library.progress() >= 0
+    if (!QDir::isAbsolutePath(path) || !QFileInfo(path).isDir() || m_library.progress() >= 0 || m_library.sequenceBusy()
         || replayPendingExports() > 0) return false;
     const auto folder = QDir(path).canonicalPath();
     if (folder.isEmpty()) return false;

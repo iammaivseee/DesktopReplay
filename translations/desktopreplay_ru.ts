@@ -2,6 +2,24 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Discard changes and start a new sequence?</source><translation>Начать новую подборку без сохранения правок?</translation></message>
+        <message><source>New</source><translation>Создать</translation></message>
+        <message><source>Add exported copy to sequence</source><translation>Добавить копию в подборку</translation></message>
+        <message><source>Cannot add clip</source><translation>Не удалось добавить фрагмент</translation></message>
+        <message><source>Sequence</source><translation>Подборка</translation></message>
+        <message><source>+ Sequence</source><translation>+ В подборку</translation></message>
+        <message><source>Check the selected clip or project.</source><translation>Проверьте выбранный ролик или проект.</translation></message>
+        <message><source>Open sequence</source><translation>Открыть подборку</translation></message>
+        <message><source>Save sequence</source><translation>Сохранить подборку</translation></message>
+        <message><source>Back to gallery</source><translation>К галерее</translation></message>
+        <message><source>Select a replay in the gallery and add it to the sequence.</source><translation>Выберите повтор в галерее и добавьте его в подборку.</translation></message>
+        <message><source>Source missing</source><translation>Нет исходника</translation></message>
+        <message><source>Clip position</source><translation>Позиция в клипе</translation></message>
+        <message><source>Link selected replay</source><translation>Привязать выбранный повтор</translation></message>
+        <message><source>Volume (%)</source><translation>Громкость (%)</translation></message>
+        <message><source>MKV · Compatible full clips will be copied without re-encoding.</source><translation>MKV · Совместимые целые клипы будут скопированы без перекодирования.</translation></message>
+        <message><source>MKV · Re-encode to the video settings of the first clip. Missing audio tracks will be filled with silence.</source><translation>MKV · Видео будет перекодировано под параметры первого клипа. Вместо отсутствующих дорожек будет тишина.</translation></message>
+        <message><source>Export sequence</source><translation>Экспорт подборки</translation></message>
         <message><source>Recover unsaved changes?</source><translation>Восстановить несохранённые правки?</translation></message>
         <message><source>Cannot open draft</source><translation>Не удалось открыть черновик</translation></message>
         <message><source>Exact trim re-encodes video. Processing time depends on your CPU.</source><translation>Точная обрезка перекодирует видео. Время зависит от процессора.</translation></message>
@@ -1277,5 +1295,19 @@
         <message><source>Trim cancelled</source><translation>Обрезка отменена</translation></message>
         <message><source>Cannot trim this video. Check the file format and free space.</source><translation>Не удалось обрезать запись. Проверьте формат и свободное место.</translation></message>
         <message><source>Trimming is unavailable in this build.</source><translation>В этой сборке обрезка недоступна.</translation></message>
+    </context>
+    <context>
+        <name>dr::Sequence</name>
+        <message><source>Game audio</source><translation>Звук игры</translation></message>
+        <message><source>Voice chat</source><translation>Голосовой чат</translation></message>
+        <message><source>Microphone</source><translation>Микрофон</translation></message>
+        <message><source>%1 × %2 · %3 FPS · %4 · %5 s · %6</source><translation>%1 × %2 · %3 FPS · %4 · %5 с · %6</translation></message>
+        <message><source>Disk reserve reached. Export cancelled.</source><translation>Достигнут резерв диска. Экспорт отменён.</translation></message>
+        <message><source>Media processing failed. Check the source files and free space.</source><translation>Ошибка обработки. Проверьте исходные файлы и свободное место.</translation></message>
+        <message><source>Invalid clip or range.</source><translation>Неверный ролик или интервал.</translation></message>
+        <message><source>Save sequence</source><translation>Сохранить подборку</translation></message>
+        <message><source>Open sequence</source><translation>Открыть подборку</translation></message>
+        <message><source>Cannot create sequence.</source><translation>Не удалось создать подборку.</translation></message>
+        <message><source>Sequence verification failed. Originals are unchanged.</source><translation>Проверка подборки не пройдена. Исходники сохранены.</translation></message>
     </context>
 </TS>
