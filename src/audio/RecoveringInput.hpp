@@ -21,8 +21,11 @@ public:
         m_config = config;
         m_clock = std::move(clock);
         m_callback = std::move(callback);
-        m_started = m_input->start(m_config, m_clock, m_callback, error);
-        return m_started;
+        const bool opened = m_input->start(m_config, m_clock, m_callback, error);
+        // Keep the intended endpoint and track layout when a USB device
+        // is missing at startup. A process ID is never safe to retry.
+        m_started = opened || !m_config.processId;
+        return opened;
     }
 
     bool isRunning() const

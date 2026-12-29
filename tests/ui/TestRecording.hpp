@@ -19,6 +19,7 @@ struct ToneInput final : dr::AudioInput {
     {
         ++starts;
         if (starts == 1) firstId = config.deviceId;
+        if (starts == 1 && failStartup) return false;
         if (firstId != config.deviceId) return false;
         if (starts == 2 && failFirstRetry) {
             QThread::msleep(120); // A slow driver must not block the recorder.
@@ -34,7 +35,7 @@ struct ToneInput final : dr::AudioInput {
     void stop() override { send = {}; }
     bool isRunning() const override { return bool(send); }
     QString deviceName() const override { return "Synthetic"; }
-    bool failFirstRetry = false;
+    bool failFirstRetry = false, failStartup = false;
     QString firstId;
     int starts = 0;
     float samples[960]{};
@@ -159,10 +160,13 @@ inline int recordingRecovery()
 {
     QTemporaryDir tmp;
     if (!tmp.isValid()) return 1;
-    for (bool merge : {true, false}) {
+    for (int scenario : {0,1,2}) {
+        const bool merge = scenario==0;
+        const bool missing = scenario==2;
         std::vector<ToneInput*> inputs;
         dr::ReplayEngine engine([&]{
             auto input = std::make_unique<ToneInput>();
+            input->failStartup = missing && !inputs.empty();
             inputs.push_back(input.get());
             return input;
         });
@@ -178,14 +182,14 @@ inline int recordingRecovery()
         cfg.microphoneVolume = 200;
         QString error;
         if (!engine.start(cfg,&error) || inputs.size() != 2) return 2;
-        const int lost = merge ? 1 : 0;
+        const int lost = merge || missing ? 1 : 0;
         inputs[lost]->failFirstRetry = true;
         QImage frame(cfg.size,QImage::Format_ARGB32);
         QElapsedTimer clock;
         clock.start();
         qint64 slowestUs = 0, recovered = 0;
         for (int i=0; i<1000; ++i) {
-            if (i==100) inputs[lost]->stop();
+            if (i==100 && !missing) inputs[lost]->stop();
             if (!(i%50)) {
                 QElapsedTimer poll;
                 poll.start();
@@ -205,7 +209,7 @@ inline int recordingRecovery()
             if (left>0) QThread::msleep(static_cast<unsigned long>(left));
         }
         std::printf("merge=%d restored=%lldms longest poll=%lldus\n",int(merge),recovered,slowestUs);
-        if (!recovered || recovered<7000 || slowestUs>=100000 ||
+        if (!recovered || recovered<(missing ? 6000 : 7000) || slowestUs>=100000 ||
             inputs[lost]->starts!=3 || inputs[1-lost]->starts!=1 || engine.encoderRestarts()) return 4;
         const auto path = tmp.filePath(merge ? "merged.mp4" : "separate.mp4");
         if (!engine.saveSnapshot(20,path,&error)) return 5;
@@ -217,7 +221,7 @@ inline int recordingRecovery()
             std::printf("at=%dms system=%.4f mic=%.4f\n",ms,desktop,voice);
             if (desktop<0 || voice<0) return 6;
             if (ms==4000 && lost==0 ? desktop>0.001 : desktop<0.025) return 7;
-            if (ms==4000 && lost==1 ? voice>0.001 : voice<0.05) return 8;
+            if ((ms==4000 || (missing && ms==400)) && lost==1 ? voice>0.001 : voice<0.05) return 8;
             if (!merge && (level(main,1000)>0.001 || level(mic,600)>0.001)) return 9;
         }
     }

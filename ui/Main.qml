@@ -3204,10 +3204,20 @@ ApplicationWindow {
                         }
                     }
 
+                    ActionButton {
+                        objectName: "refreshAudioDevices"
+                        text: qsTr("Refresh devices")
+                        enabled: !audioScroll.hasChanges && !audioScroll.testing
+                        onClicked: {
+                            app.refreshAudioDevices()
+                            audioScroll.draftDevice = app.audioOutputIndex
+                            audioScroll.draftMicDevice = app.audioInputIndex
+                        }
+                    }
                     Label {
                         Layout.fillWidth: true
                         visible: !!recordingStatus.warning
-                        text: recordingStatus.warning + " " + qsTr("Reconnect the device. If it was unavailable at startup, save your replay and restart the buffer.")
+                        text: recordingStatus.warning + " " + qsTr("Reconnect the device. DesktopReplay retries unavailable audio devices automatically.")
                         color: t.errorColor
                         wrapMode: Text.Wrap
                     }

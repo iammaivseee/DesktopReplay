@@ -109,31 +109,8 @@ Application::~Application()
     stopRecording();
 }
 
-bool Application::initialize()
+void Application::refreshAudioDevices()
 {
-    const bool loaded = m_settings.load();
-
-    m_startupWarnings = m_settings.warnings();
-    for (const QString& warning : m_startupWarnings) {
-        DR_LOG_WARN("Configuration: {}", warning.toStdString());
-    }
-
-    m_themeManager.setMode(toString(m_settings.settings().general.theme));
-    connect(&m_themeManager, &ThemeManager::modeChanged, this, &Application::persistTheme);
-
-    const AppSettings& settings = m_settings.settings();
-    const StorageSettings& storage = settings.storage;
-    m_outputDirectory =
-        storage.outputDirectory.isEmpty() ? SettingsManager::defaultOutputDirectory() : storage.outputDirectory;
-
-    m_library.setDirectory(m_outputDirectory);
-    m_library.setReserve(reserveMiB());
-    DR_LOG_INFO("Settings file: {}", m_settings.filePath().toStdString());
-    DR_LOG_INFO("Replay output directory: {}", m_outputDirectory.toStdString());
-    DR_LOG_INFO("Theme: {}", m_themeManager.mode().toStdString());
-
-    m_captureCursor = settings.video.captureCursor;
-
 #ifdef DR_HAS_ENCODING
     m_audioInputNames = {tr("System default")};
     m_audioInputIds = {QString()};
@@ -159,14 +136,44 @@ bool Application::initialize()
         m_audioOutputNames.append(label);
         m_audioOutputIds.append(device.id);
     }
-    const auto& output = settings.audio;
+    const auto& output = m_settings.settings().audio;
     if (!output.followDefaultDevice && !output.outputDeviceId.isEmpty()
         && !m_audioOutputIds.contains(output.outputDeviceId)) {
         m_audioOutputNames.append(tr("Unavailable saved output"));
         m_audioOutputIds.append(output.outputDeviceId);
     }
     DR_LOG_INFO("Audio output devices: {} available", audioOutputs.size());
+    emit audioDevicesChanged();
+    emit audioSettingsChanged();
 #endif
+}
+
+bool Application::initialize()
+{
+    const bool loaded = m_settings.load();
+
+    m_startupWarnings = m_settings.warnings();
+    for (const QString& warning : m_startupWarnings) {
+        DR_LOG_WARN("Configuration: {}", warning.toStdString());
+    }
+
+    m_themeManager.setMode(toString(m_settings.settings().general.theme));
+    connect(&m_themeManager, &ThemeManager::modeChanged, this, &Application::persistTheme);
+
+    const AppSettings& settings = m_settings.settings();
+    const StorageSettings& storage = settings.storage;
+    m_outputDirectory =
+        storage.outputDirectory.isEmpty() ? SettingsManager::defaultOutputDirectory() : storage.outputDirectory;
+
+    m_library.setDirectory(m_outputDirectory);
+    m_library.setReserve(reserveMiB());
+    DR_LOG_INFO("Settings file: {}", m_settings.filePath().toStdString());
+    DR_LOG_INFO("Replay output directory: {}", m_outputDirectory.toStdString());
+    DR_LOG_INFO("Theme: {}", m_themeManager.mode().toStdString());
+
+    m_captureCursor = settings.video.captureCursor;
+
+    refreshAudioDevices();
 
     // Register the configured chords with Windows so saving also works while
     // another application is focused. Window shortcuts in QML remain a

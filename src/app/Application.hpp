@@ -73,7 +73,7 @@ class Application : public QObject {
     Q_PROPERTY(bool micTestAvailable READ micTestAvailable CONSTANT)
     Q_PROPERTY(QString recordingSummary READ recordingSummary NOTIFY replayStatsChanged)
     Q_PROPERTY(QString microphoneDevice READ microphoneDevice NOTIFY replayStatsChanged)
-    Q_PROPERTY(QStringList audioInputNames READ audioInputNames CONSTANT)
+    Q_PROPERTY(QStringList audioInputNames READ audioInputNames NOTIFY audioDevicesChanged)
     Q_PROPERTY(int audioInputIndex READ audioInputIndex NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool mergeAudio READ mergeAudio NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool microphoneEnabled READ microphoneEnabled NOTIFY audioSettingsChanged)
@@ -81,7 +81,7 @@ class Application : public QObject {
     Q_PROPERTY(int maxMicrophoneVolume READ maxMicrophoneVolume CONSTANT)
     Q_PROPERTY(bool audioActive READ audioActive NOTIFY replayStatsChanged)
     Q_PROPERTY(QString audioDevice READ audioDevice NOTIFY replayStatsChanged)
-    Q_PROPERTY(QStringList audioOutputNames READ audioOutputNames CONSTANT)
+    Q_PROPERTY(QStringList audioOutputNames READ audioOutputNames NOTIFY audioDevicesChanged)
     Q_PROPERTY(int audioOutputIndex READ audioOutputIndex NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool systemAudioEnabled READ systemAudioEnabled NOTIFY audioSettingsChanged)
     Q_PROPERTY(int audioVolume READ audioVolume NOTIFY audioSettingsChanged)
@@ -185,6 +185,7 @@ public:
     float microphoneLevel() const { return m_meter; }
     QString micTestState() const { return m_testState; }
     bool micTestAvailable() const { return !m_audioInputIds.isEmpty(); }
+    Q_INVOKABLE void refreshAudioDevices();
     Q_INVOKABLE bool testMicrophone(int index);
     Q_INVOKABLE void endMicrophoneTest();
     QString recordingSummary() const;
@@ -292,6 +293,7 @@ signals:
     void videoSettingsChanged();
     void videoCheckChanged();
     void audioSettingsChanged();
+    void audioDevicesChanged();
     void meterChanged();
     void audioWarningChanged();
     void hotkeySettingsChanged();

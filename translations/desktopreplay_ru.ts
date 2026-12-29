@@ -2,6 +2,8 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Refresh devices</source><translation>Обновить список устройств</translation></message>
+        <message><source>Reconnect the device. DesktopReplay retries unavailable audio devices automatically.</source><translation>Подключите устройство снова. DesktopReplay автоматически проверяет его доступность.</translation></message>
         <message><source>Global / active profile</source><translation>Глобальная частота / профиль</translation></message>
         <message><source>The project stays in this folder. Restore the video with its original name to reopen it.</source><translation>Проект останется в папке. Чтобы открыть его снова, восстановите видео с прежним именем.</translation></message>
         <message><source>Active</source><translation>Активен</translation></message>

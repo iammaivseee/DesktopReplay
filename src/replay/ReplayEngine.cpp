@@ -165,7 +165,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
                                 audioError.toStdString());
                     if (microphone) m_microphoneDeviceName = audioError;
                     else m_audioDeviceName = audioError;
-                    capture.reset();
+                    if (inputConfig.processId) capture.reset();
                 } else {
                     if (microphone) m_microphoneDeviceName = capture->deviceName();
                     else m_audioDeviceName = capture->deviceName();
