@@ -46,8 +46,15 @@ inline int montage(bool stress)
             dr::Timeline project;
             if (original.isEmpty() || !project.open(before,24000,2,0) || !project.cut(-1,500,2000)) return 31;
             project.audio(1,175,false);
+            if (!project.fades(1000,1000) || !project.checkpoint() || !project.hasDraft()) return 50;
+            const auto draft = project.state();
+            project.close();
+            if (!project.open(before,24000,2,0) || !project.restoreDraft() || project.state()!=draft) return 51;
+            project.undo();
+            if (project.dirty()) return 52;
+            project.redo();
             const auto state=project.state();
-            if (!project.save()) return 32;
+            if (!project.save() || project.hasDraft()) return 32;
             project.close();
             if (!library.renameClip("Клип"+ext,"Матч")) return 33;
             if (!project.open(after,24000,2,0) || !project.load() || project.state()!=state
@@ -120,6 +127,26 @@ inline int montage(bool stress)
         test.cancel();
         if (!staged || test.progress()>=0 || !clean() || !published.isEmpty()) return 25;
         std::puts("Reserve before/during render, preview and live cancellation: source SHA-256 unchanged, no leftovers");
+    }
+    if (!stress) {
+        dr::Timeline accurate;
+        if (!accurate.open(src,24000,2,0) || !accurate.keepRange(1351,4971)
+            || accurate.length()!=3620 || !accurate.fades(1000,1000)) return 54;
+        QString file;
+        QObject::connect(&accurate,&dr::Timeline::rendered,[&](QUrl url,bool,QString) { file = url.toLocalFile(); });
+        if (!accurate.render(false,false,false,-1)) return 55;
+        QElapsedTimer clock;
+        clock.start();
+        while (accurate.progress()>=0 && clock.elapsed()<10000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(5);
+        }
+        if (file.isEmpty()) return 56;
+        const auto duration = run("ffprobe",{"-v","error","-show_entries","format=duration","-of","csv=p=0",file}).trimmed().toDouble();
+        const auto head = level(decode(file,0,50),600), mid = level(decode(file,0,1650),600);
+        const auto tail = level(decode(file,0,3300),600);
+        std::printf("exact=%.4f fade=%.5f/%.5f/%.5f\n",duration,head,mid,tail);
+        if (qAbs(duration-3.620)>0.034 || mid<0.08 || head<0 || tail<0 || head>mid*0.25 || tail>mid*0.4) return 57;
     }
     dr::Timeline edit;
     if (!edit.open(src,24000,2,0) || !edit.cut(1,5000,8000) || !edit.cut(-1,15000,20000)

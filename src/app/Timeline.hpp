@@ -5,6 +5,7 @@
 #include <QVariantMap>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QTimer>
 #include <memory>
 #include <functional>
 
@@ -40,6 +41,12 @@ public:
     Q_INVOKABLE void cancel();
     void setCapturePressure(bool limited);
     Q_INVOKABLE bool save();
+    Q_INVOKABLE bool hasDraft() const;
+    Q_INVOKABLE bool restoreDraft();
+    Q_INVOKABLE void discardDraft();
+    Q_INVOKABLE bool checkpoint();
+    Q_INVOKABLE bool fades(int inMs, int outMs);
+    Q_INVOKABLE bool keepRange(int first, int last);
     Q_INVOKABLE bool load();
     Q_INVOKABLE bool locateProject();
     bool relink(const QString& path);
@@ -77,6 +84,8 @@ private:
     quint64 m_reserve = 0;
     QList<QVariantMap> m_history;
     QVariantMap m_saved;
+    QTimer m_draftTimer;
+    QVariantMap draft() const;
     QProcess* m_scan = nullptr;
     QString m_strip;
     QVariantList m_waves, m_markers;

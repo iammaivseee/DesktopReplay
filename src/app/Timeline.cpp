@@ -33,6 +33,7 @@ Timeline::~Timeline() { close(); }
 
 void Timeline::close()
 {
+    m_draftTimer.stop();
     stopJob();
     m_temp.reset();
     if (m_scan) {
@@ -79,8 +80,12 @@ bool Timeline::valid(const QVariantMap& next) const
 {
     const auto gains = next["gains"].toList(), mutes = next["mutes"].toList();
     const auto cuts = next["cuts"].toList(), splits = next["splits"].toList();
+    if (next.contains("fades")) {
+        const auto values = next.value("fades").toList();
+        if (values.size() != 2 || !number(values[0],0,10000) || !number(values[1],0,10000)) return false;
+    }
     if (!next.contains("cuts") || !next.contains("splits") || !next.contains("gains") || !next.contains("mutes")
-        || next.size() != 4 || gains.size() != m_count || mutes.size() != m_count
+        || next.size() != (next.contains("fades") ? 5 : 4) || gains.size() != m_count || mutes.size() != m_count
         || cuts.size() > maxCuts || splits.size() > maxCuts) return false;
     for (auto it = next.cbegin(); it != next.cend(); ++it)
         if (it->typeId() != QMetaType::QVariantList) return false;
@@ -116,6 +121,25 @@ bool Timeline::push(const QVariantMap& next)
 
 void Timeline::undo() { if (canUndo()) { --m_index; emit changed(); } }
 void Timeline::redo() { if (canRedo()) { ++m_index; emit changed(); } }
+
+bool Timeline::keepRange(int first, int last)
+{
+    if (first < 0 || last > m_duration || first >= last || !state()["cuts"].toList().isEmpty()) return false;
+    auto next = state();
+    QVariantList cuts;
+    if (first > 0) cuts.append(QVariantMap{{"target",-1},{"a",0},{"b",first}});
+    if (last < m_duration) cuts.append(QVariantMap{{"target",-1},{"a",last},{"b",m_duration}});
+    next["cuts"] = cuts;
+    return cuts.isEmpty() || push(next);
+}
+
+bool Timeline::fades(int inMs, int outMs)
+{
+    auto next = state();
+    if (inMs || outMs) next["fades"] = QVariantList{inMs,outMs};
+    else next.remove("fades");
+    return push(next);
+}
 
 bool Timeline::split(int ms)
 {
@@ -249,6 +273,44 @@ bool Timeline::relink(const QString& path)
     return true;
 }
 
+QVariantMap Timeline::draft() const
+{
+    if (m_index < 0 || !current()) return {};
+    const auto bytes = projectBytes(m_file.absoluteFilePath()+".desktopreplay.draft.json");
+    const auto doc = QJsonDocument::fromJson(bytes).toVariant().toMap();
+    const auto edit = doc.value("edit").toMap();
+    if (doc.value("draftVersion").toInt() != 1 || doc.value("source").toMap()!=identity() || !valid(edit)) return {};
+    return edit;
+}
+
+bool Timeline::hasDraft() const { return !draft().isEmpty(); }
+
+bool Timeline::restoreDraft()
+{
+    const auto edit = draft();
+    if (edit.isEmpty()) return false;
+    return edit == state() || push(edit);
+}
+
+void Timeline::discardDraft()
+{
+    m_draftTimer.stop();
+    if (hasDraft()) QFile::remove(m_file.absoluteFilePath()+".desktopreplay.draft.json");
+}
+
+bool Timeline::checkpoint()
+{
+    m_draftTimer.stop();
+    if (!current() || !valid(state())) return false;
+    if (!dirty()) { discardDraft(); return true; }
+    const auto dest = m_file.absoluteFilePath()+".desktopreplay.draft.json";
+    if (QFileInfo(dest).isSymLink() || (QFileInfo::exists(dest) && !hasDraft())) return false;
+    QSaveFile file(dest);
+    const auto data = QJsonDocument::fromVariant(QVariantMap{{"draftVersion",1},
+        {"source",identity()},{"edit",state()}}).toJson(QJsonDocument::Compact);
+    return file.open(QIODevice::WriteOnly) && file.write(data)==data.size() && file.commit();
+}
+
 bool Timeline::save()
 {
     if (!current()) return false;
@@ -262,6 +324,7 @@ bool Timeline::save()
     const auto data = QJsonDocument::fromVariant(QVariantMap{{"source", identity()}, {"edit", state()}}).toJson();
     if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) return false;
     m_saved = state();
+    discardDraft();
     emit changed();
     return true;
 }

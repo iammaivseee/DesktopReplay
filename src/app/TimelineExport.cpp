@@ -48,6 +48,9 @@ QStringList Timeline::arguments(bool preview, bool mix, bool mkv, int solo) cons
     const auto cuts = edit["cuts"].toList(), gains = edit["gains"].toList(), mutes = edit["mutes"].toList();
     const auto remove = intervals(cuts, -1), blackout = intervals(cuts, -2);
     const bool renderVideo = !remove.isEmpty() || !blackout.isEmpty() || preview;
+    const auto fades = edit.value("fades").toList();
+    const int fadeIn = std::min(length(),fades.value(0).toInt());
+    const int fadeOut = std::min(length(),fades.value(1).toInt());
     const bool combine = mix && m_count > 1 && solo < 0;
     QStringList graph, maps, codecs;
     if (renderVideo) {
@@ -73,7 +76,7 @@ QStringList Timeline::arguments(bool preview, bool mix, bool mkv, int solo) cons
         if (solo >= 0 && solo != i) continue;
         const int gain = mutes[i].toBool() ? 0 : gains[i].toInt();
         const auto silence = intervals(cuts,i);
-        const bool changed = combine || !remove.isEmpty() || !silence.isEmpty() || gain != 100;
+        const bool changed = combine || fadeIn || fadeOut || !remove.isEmpty() || !silence.isEmpty() || gain != 100;
         QString stream = "0:a:" + QString::number(i);
         if (changed) {
             QStringList af{"aresample=48000:async=1:first_pts=0"};
@@ -84,6 +87,8 @@ QStringList Timeline::arguments(bool preview, bool mix, bool mkv, int solo) cons
                 if (!remove.isEmpty()) af << "aselect='not(" + remove + ")'" << "asetpts=N/SR/TB";
                 af << "asetnsamples=n=1024:p=0";
             }
+            if (fadeIn) af << "afade=t=in:st=0:d=" + seconds(fadeIn);
+            if (fadeOut) af << "afade=t=out:st=" + seconds(length()-fadeOut) + ":d=" + seconds(fadeOut);
             if (gain != 100) af << "volume=" + QString::number(gain/100.);
             const auto label = QString("[a%1]").arg(i);
             graph << "[" + stream + "]" + af.join(',') + label;
@@ -114,6 +119,13 @@ QStringList Timeline::arguments(bool preview, bool mix, bool mkv, int solo) cons
 
 Timeline::Timeline(SpaceProbe probe) : m_freeBytes(std::move(probe))
 {
+    m_draftTimer.setSingleShot(true);
+    m_draftTimer.setInterval(850);
+    connect(&m_draftTimer,&QTimer::timeout,this,[this] { checkpoint(); });
+    connect(this,&Timeline::changed,this,[this] {
+        if (dirty()) m_draftTimer.start();
+        else if (m_history.size() > 1) discardDraft();
+    });
     if (!m_freeBytes) m_freeBytes = [](const QString& path) {
         return QStorageInfo(path).bytesAvailable();
     };

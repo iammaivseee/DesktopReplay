@@ -2,6 +2,15 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Recover unsaved changes?</source><translation>Восстановить несохранённые правки?</translation></message>
+        <message><source>Cannot open draft</source><translation>Не удалось открыть черновик</translation></message>
+        <message><source>Exact trim re-encodes video. Processing time depends on your CPU.</source><translation>Точная обрезка перекодирует видео. Время зависит от процессора.</translation></message>
+        <message><source>Quick copy</source><translation>Быстрая копия</translation></message>
+        <message><source>Exact trim</source><translation>Точная обрезка</translation></message>
+        <message><source>No audio fades</source><translation>Без переходов звука</translation></message>
+        <message><source>Fade in · 1 s</source><translation>Нарастание · 1 с</translation></message>
+        <message><source>Fade out · 1 s</source><translation>Затухание · 1 с</translation></message>
+        <message><source>Both fades · 1 s</source><translation>Оба перехода · 1 с</translation></message>
         <message><source>Favorites</source><translation>Избранное</translation></message>
         <message><source>Mark moment</source><translation>Отметить момент</translation></message>
         <message><source>Optional shortcut. Marks stay in the buffer until you save the replay or the buffer rolls over.</source><translation>Необязательная клавиша. Чтобы оставить метку, сохраните повтор до вытеснения из буфера.</translation></message>

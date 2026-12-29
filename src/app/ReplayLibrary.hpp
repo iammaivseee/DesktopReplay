@@ -33,6 +33,7 @@ public:
     Q_INVOKABLE void poster(const QString& name);
     Q_INVOKABLE void cancelPoster();
     Q_INVOKABLE QString pausedFrame(QObject* player) const;
+    Q_INVOKABLE void findAnchor(const QString& name, qint64 at);
     Q_INVOKABLE void stepFrame(const QString& name, qint64 at, bool forward);
     Q_INVOKABLE bool renameClip(const QString& name, const QString& base);
     Q_INVOKABLE bool trashClip(const QString& name);
@@ -40,6 +41,7 @@ public:
     Q_INVOKABLE void cancel();
 signals:
     void changed();
+    void anchorFound(const QString& name, qint64 requested, qint64 start);
     void frameAt(const QString& name, qint64 at);
     void posterReady(const QString& name, const QString& data);
     void progressChanged();
@@ -51,6 +53,7 @@ private:
     Timeline m_editor;
     QProcess* m_poster = nullptr;
     QProcess* m_step = nullptr;
+    QProcess* m_anchor = nullptr;
     QString m_path;
     QString m_root;
     QHash<QString, QFileInfo> m_files;

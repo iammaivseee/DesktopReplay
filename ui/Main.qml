@@ -1368,7 +1368,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("The estimate uses the original bitrate. The final size may differ.")
+                                text: (editor.length < editor.duration ? qsTr("Exact trim re-encodes video. Processing time depends on your CPU.") + " " : "") + qsTr("The estimate uses the original bitrate. The final size may differ.")
                                 wrapMode: Text.Wrap
                                 color: window.t.textSecondary
                             }
@@ -1468,12 +1468,25 @@ ApplicationWindow {
                             }
                         }
                     }
-                    function startEditing() {
+                    Dialog {
+                        id: recoverEdit
+                        modal: true
+                        anchors.centerIn: parent
+                        title: qsTr("Recover unsaved changes?")
+                        standardButtons: Dialog.Yes | Dialog.No
+                        onAccepted: if (!editor.restoreDraft()) gallery.report(false,qsTr("Cannot open draft"))
+                        onRejected: editor.discardDraft()
+                    }
+                    function startEditing() { beginEdit(false) }
+                    function beginEdit(exact) {
                         player.pause()
                         feedback = ""
                         if (app.library.openEditor(selected.name,player.duration,player.audioTracks.length)) {
                             window.editing = true
-                            if (app.needsEditorGuide()) Qt.callLater(gallery.showGuide)
+                            if (editor.hasDraft()) recoverEdit.open()
+                            else if (exact) {
+                                if (editor.keepRange(cutIn, cutOut)) exportDialog.open()
+                            } else if (app.needsEditorGuide()) Qt.callLater(gallery.showGuide)
                         }
                     }
                     function report(ok,msg) { success = ok; feedback = msg }
@@ -1499,12 +1512,12 @@ ApplicationWindow {
                         title: qsTr("Save project before leaving?")
                         RowLayout {
                             ActionButton { text: qsTr("Save project"); prominent: true; onClicked: if (gallery.project(true)) { leaveEditor.close(); gallery.exitEditor() } }
-                            ActionButton { text: qsTr("Discard"); onClicked: { leaveEditor.close(); gallery.exitEditor() } }
+                            ActionButton { text: qsTr("Discard"); onClicked: { editor.discardDraft(); leaveEditor.close(); gallery.exitEditor() } }
                             ActionButton { text: qsTr("Cancel"); onClicked: leaveEditor.close() }
                         }
                     }
                     property var selected: null
-                    readonly property bool shortcuts: !!selected && !guide.visible && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
+                    readonly property bool shortcuts: !!selected && !recoverEdit.visible && !(window.activeFocusItem && window.activeFocusItem.inputMethodComposing !== undefined) && !guide.visible && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
                         && !(window.activeFocusItem instanceof TextInput) && !(window.activeFocusItem instanceof TextEdit)
                         && !updateDialog.visible && !unsavedDialog.visible && !durationDialog.visible
                     property real masterVolume: 0.6
@@ -1519,7 +1532,14 @@ ApplicationWindow {
                         const panel = montage.item
                         const gain = panel && panel.dragTrack === i ? panel.dragGain : saved.gains[i]
                         // Qt caps gain at unity. Leave 6 dB for the 200% setting while monitoring.
-                        return masterVolume * (gain === undefined ? 100 : gain) / 200
+                        let env = 1
+                        if (saved.fades) {
+                            let time = at
+                            for (const cut of saved.cuts) if (cut.target === -1 && cut.a < at) time -= Math.min(at,cut.b)-cut.a
+                            if (saved.fades[0]) env *= Math.min(1,time/Math.min(editor.length,saved.fades[0]))
+                            if (saved.fades[1]) env *= Math.min(1,(editor.length-time)/Math.min(editor.length,saved.fades[1]))
+                        }
+                        return masterVolume * (gain === undefined ? 100 : gain) * Math.max(0,env) / 200
                     }
                     function hiddenAt(lane,at) {
                         if (!sourceEdit) return false
@@ -1606,13 +1626,20 @@ ApplicationWindow {
                         player.pause()
                         app.library.stepFrame(selected.name, player.position, forward)
                     }
+                    Shortcut { sequence: ","; enabled: gallery.shortcuts && !gallery.previewFile; onActivated: gallery.step(false) }
+                    Shortcut { sequence: "."; enabled: gallery.shortcuts && !gallery.previewFile; onActivated: gallery.step(true) }
                     Shortcut { sequence: "Space"; enabled: gallery.shortcuts; onActivated: gallery.togglePlay() }
                     Shortcut { sequence: "Left"; enabled: gallery.shortcuts; onActivated: gallery.seek(player.position-5000) }
                     Shortcut { sequence: "Right"; enabled: gallery.shortcuts; onActivated: gallery.seek(player.position+5000) }
                     Shortcut { sequence: "Escape"; enabled: window.galleryFull; onActivated: window.toggleFull() }
                     readonly property bool busy: app.library.progress >= 0
                     readonly property bool compact: width < 680
+                    property int anchorMs: 0
                     property int cutIn: 0
+                    onCutInChanged: {
+                        anchorMs = cutIn > 0 ? -1 : 0
+                        if (selected && cutIn > 0) app.library.findAnchor(selected.name, cutIn)
+                    }
                     property int cutOut: 0
                     property string feedback: ""
                     property bool success: true
@@ -1656,6 +1683,9 @@ ApplicationWindow {
                     Component.onCompleted: app.library.refresh()
                     Connections {
                         target: app.library
+                        function onAnchorFound(name, requested, start) {
+                            if (gallery.selected && gallery.selected.name === name && gallery.cutIn === requested) gallery.anchorMs = start
+                        }
                         function onFrameAt(name, at) { if (gallery.selected && gallery.selected.name === name) gallery.seek(at) }
                         function onPosterReady(name, data) {
                             if (!gallery.selected || gallery.selected.name !== name) return
@@ -1956,6 +1986,11 @@ ApplicationWindow {
                                     onClicked: gallery.cutOut = player.position
                                 }
                                 Label { text: gallery.clock(gallery.cutOut); color: window.t.textPrimary }
+                                Label {
+                                    visible: gallery.anchorMs >= 0 && gallery.width >= 680
+                                    text: qsTr("Quick copy") + " · " + gallery.clock(Math.max(0, gallery.cutOut - gallery.anchorMs))
+                                    color: window.t.textSecondary
+                                }
                                 Item { Layout.fillWidth: true }
                                 PlayerButton {
                                     symbol: "reset"; label: qsTr("Reset")
@@ -1997,6 +2032,11 @@ ApplicationWindow {
                                         gallery.feedback = ""
                                         app.library.trim(gallery.selected.name, gallery.cutIn, gallery.cutOut)
                                     }
+                                }
+                                ActionButton {
+                                    text: qsTr("Exact trim")
+                                    enabled: player.hasVideo && gallery.cutOut > gallery.cutIn
+                                    onClicked: gallery.beginEdit(true)
                                 }
                                 ActionButton {
                                     text: qsTr("Video editor")
@@ -2047,6 +2087,13 @@ ApplicationWindow {
                                     color: window.t.textSecondary
                                 }
                                 Item { Layout.fillHeight: true }
+                                ThemedComboBox {
+                                    visible: editor.names.length > 0 && projectBar.height >= 320
+                                    Layout.fillWidth: true
+                                    model: [qsTr("No audio fades"), qsTr("Fade in · 1 s"), qsTr("Fade out · 1 s"), qsTr("Both fades · 1 s")]
+                                    currentIndex: editor.state.fades ? (editor.state.fades[0] ? 1 : 0) + (editor.state.fades[1] ? 2 : 0) : 0
+                                    onActivated: function(i) { editor.fades(i & 1 ? 1000 : 0, i & 2 ? 1000 : 0) }
+                                }
                                 ActionButton { text: qsTr("Open project"); Layout.fillWidth: true; onClicked: gallery.project(false) }
                                 ActionButton { text: qsTr("Save project"); Layout.fillWidth: true; onClicked: gallery.project(true) }
                                 ActionButton { text: qsTr("Preview"); Layout.fillWidth: true; onClicked: gallery.renderEdit(true,-1) }
@@ -2319,7 +2366,25 @@ ApplicationWindow {
                                         property bool moving: false
                                         property bool dragged: false
                                         cursorShape: moving ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-                                        function ms(px) { return Math.max(0,Math.min(desk.dur,Math.round(px*desk.dur/width))) }
+                                        function ms(px) {
+                                            const original = Math.max(0,Math.min(desk.dur,Math.round(px*desk.dur/width)))
+                                            let best = original, distance = 7 * desk.dur / width
+                                            for (const t of editor.markers) {
+                                                const delta = Math.abs(t-original)
+                                                if (delta < distance) { best = t; distance = delta }
+                                            }
+                                            const peaks = editor.waves[desk.lane] || []
+                                            if (best === original && peaks.length && dragged) {
+                                                const mid = Math.round(original*peaks.length/desk.dur)
+                                                for (let j=Math.max(1,mid-6); j<Math.min(peaks.length-1,mid+7); ++j) {
+                                                    const at = Math.round(j*desk.dur/peaks.length)
+                                                    if (Math.abs(at-original)<distance && peaks[j]<peaks[j-1] && peaks[j]<=peaks[j+1]) {
+                                                        distance = Math.abs(at-original); best = at
+                                                    }
+                                                }
+                                            }
+                                            return best
+                                        }
                                         onWheel: function(e) {
                                             const d = e.angleDelta.y || e.pixelDelta.y
                                             if (d) desk.zoomBy(Math.pow(1.25,d/120),e.x-lanes.contentX)

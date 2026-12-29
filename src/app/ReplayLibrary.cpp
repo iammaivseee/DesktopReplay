@@ -71,6 +71,36 @@ void ReplayLibrary::cancelPoster()
     old->deleteLater();
 }
 
+void ReplayLibrary::findAnchor(const QString& name, qint64 at)
+{
+    if (m_anchor) {
+        m_anchor->kill();
+        m_anchor->deleteLater();
+        m_anchor = nullptr;
+    }
+    const auto path = resolve(name);
+    if (at <= 0 || path.isEmpty()) return;
+    auto* p = m_anchor = mediaTool(this, "ffprobe.exe");
+    connect(p, &QProcess::finished, this, [this,p,name,at] {
+        if (m_anchor != p) return;
+        m_anchor = nullptr;
+        p->deleteLater();
+        for (const auto& line : p->readAllStandardOutput().split('\n')) {
+            if (!line.contains('K')) continue;
+            bool ok = false;
+            const auto time = line.split(',').first().toDouble(&ok);
+            if (ok && time >= 0 && time <= at/1000. + 0.05)
+                emit anchorFound(name,at,qRound64(time*1000));
+            break;
+        }
+    });
+    QTimer::singleShot(5000, p, &QProcess::kill);
+    p->setArguments({"-v","error","-protocol_whitelist","file","-select_streams","v:0",
+        "-read_intervals",QString::number(at/1000.,'f',3)+"%+#4","-show_entries","packet=pts_time,flags",
+        "-of","csv=p=0",path});
+    p->start();
+}
+
 void ReplayLibrary::stepFrame(const QString& name, qint64 at, bool forward)
 {
     const auto path = resolve(name);
