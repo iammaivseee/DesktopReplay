@@ -21,6 +21,7 @@ public:
     QVariantList clips() const { return m_clips; }
     int progress() const { return m_progress; }
     QObject* editor() { return &m_editor; }
+    void setCapturePressure(bool value) { m_editor.setCapturePressure(value); }
     Q_INVOKABLE bool openEditor(const QString& name, int ms, int tracks);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void poster(const QString& name);

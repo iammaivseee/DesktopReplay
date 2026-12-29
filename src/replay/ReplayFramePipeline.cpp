@@ -217,6 +217,13 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
         if (captureCursor && frame.cursorVisible && !frame.cursorImage.isNull()) {
             D3D11_TEXTURE2D_DESC desc{};
             source->GetDesc(&desc);
+            // No NV12 destination: don't copy the desktop or submit Direct2D
+            // work only to discard the result. Background invalidation above
+            // ensures that a later partial update cannot retain stale pixels.
+            if (m_nv12Reader.saturated(frame.deviceContext.Get(),targetSize,QSize(desc.Width,desc.Height))) {
+                ++m_busy;
+                return;
+            }
             composed = m_gpuComposer.compose(frame, QSize(desc.Width, desc.Height), true, &busy, &error);
             if (busy) { ++m_busy; return; }
             source = composed.get();
@@ -224,6 +231,7 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
         auto surface = source ? m_nv12Reader.convert(frame, source, targetSize, busy, &error, bool(composed)) : nullptr;
         if (busy) { ++m_busy; return; }
         if (surface && engine.submitGpuFrame(frame.device.Get(), surface, &error)) {
+            engine.noteFramePath(ReplayEngine::Direct);
             m_delivered = true;
             return;
         }
@@ -234,6 +242,7 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
     }
     if (m_tryNv12) {
         if (m_nv12Reader.queue(frame, targetSize, captureCursor, &error)) {
+            engine.noteFramePath(ReplayEngine::Readback);
             m_delivered = true;
             return;
         }
@@ -243,6 +252,7 @@ void ReplayFramePipeline::submitSdr(ReplayEngine& engine, const CaptureFrame& fr
         m_uploadDevice.Reset();
         DR_LOG_WARN("Using software frame conversion: {}", error.toStdString());
     }
+    engine.noteFramePath(ReplayEngine::Software);
     QImage image = m_frameReader.read(frame.device.Get(), frame.deviceContext.Get(),
                                       frame.texture.Get(), &error);
     if (image.isNull()) {

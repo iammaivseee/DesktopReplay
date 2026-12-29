@@ -4,8 +4,25 @@
 #include <QDir>
 #include <QStorageInfo>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace dr {
+void Timeline::setCapturePressure(bool limited)
+{
+    m_capturePressure = limited;
+#ifdef Q_OS_WIN
+    if (!m_job || m_job->state()!=QProcess::Running || m_job->property("preview").toBool()
+        || m_job->property("limited").toBool()==limited) return;
+    if (HANDLE job=OpenProcess(PROCESS_SET_INFORMATION,FALSE,DWORD(m_job->processId()))) {
+        if (SetPriorityClass(job,limited ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS))
+            m_job->setProperty("limited",limited);
+        CloseHandle(job);
+    }
+#endif
+}
+
 namespace {
 QString seconds(int milliseconds) { return QString::number(milliseconds/1000., 'f', 3); }
 
@@ -148,6 +165,10 @@ bool Timeline::render(bool preview, bool mix, bool mkv, int solo)
     const QString suffix = mkv ? ".mkv" : ".mp4";
     const auto out = preview ? m_temp->filePath("preview" + suffix) : folder + "/" + base + suffix;
     auto* p = m_job = mediaTool(this);
+    p->setProperty("preview",preview);
+    connect(p,&QProcess::started,this,[this,p] {
+        if (p==m_job) setCapturePressure(m_capturePressure);
+    });
     m_progress = 0;
     emit progressChanged();
     auto done = [this,p,part,out,preview,folder](bool ok) {

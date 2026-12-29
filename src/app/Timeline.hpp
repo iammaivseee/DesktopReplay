@@ -37,6 +37,7 @@ public:
     double estimate() const;
     Q_INVOKABLE bool render(bool preview, bool mix, bool mkv, int solo);
     Q_INVOKABLE void cancel();
+    void setCapturePressure(bool limited);
     Q_INVOKABLE bool save();
     Q_INVOKABLE bool load();
     Q_INVOKABLE bool locateProject();
@@ -61,6 +62,7 @@ private:
     QStringList arguments(bool preview, bool mix, bool mkv, int solo) const;
     std::unique_ptr<QTemporaryDir> m_temp;
     QProcess* m_job = nullptr;
+    bool m_capturePressure = false;
     int m_progress = -1;
     bool push(const QVariantMap& next);
     bool valid(const QVariantMap& next) const;

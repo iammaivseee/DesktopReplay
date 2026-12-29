@@ -37,9 +37,9 @@ QString Application::diagnosticReport() const
                        {"systemActive",audioActive()}, {"micEnabled",microphoneEnabled()},
                        {"micActive",microphoneActive()}, {"merged",mergeAudio()},
                        {"pushToTalk",m_settings.settings().audio.talkKeyIndex>0}, {"exports",replayPendingExports()}};
-    for (const auto* key : {"busy","superseded","restarts","target","activeFps","limitMiB"})
+    for (const auto* key : {"busy","superseded","restarts","target","path","activeFps","limitMiB"})
         report.insert(key,stats.value(key).toLongLong());
-    for (const auto* key : {"encoded","load","total"})
+    for (const auto* key : {"encoded","fresh","repeated","load","total"})
         report.insert(key,qRound(stats.value(key).toDouble()*10)/10.0);
     report.insert("idle",stats["idle"].toBool());
     report.insert("queueLimited",stats["queueLimited"].toBool());

@@ -62,6 +62,7 @@ bool ReplayEngine::start(const ReplayEngineConfig& config, QString* error, ID3D1
     setMicrophoneVolume(config.microphoneVolume);
     setTalkKey(config.talkKey);
     m_talking = false;
+    m_path = Unknown;
     m_freshFrames.store(0, std::memory_order_relaxed);
     m_encoderRestarts.store(0, std::memory_order_relaxed);
     m_micLevel.store(0.0f, std::memory_order_relaxed);

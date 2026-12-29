@@ -2,6 +2,12 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Active capture path</source><translation>Путь обработки кадра</translation></message>
+        <message><source>Starting…</source><translation>Запуск…</translation></message>
+        <message><source>NV12 via RAM</source><translation>NV12 через ОЗУ</translation></message>
+        <message><source>BGRA via CPU</source><translation>BGRA через ЦП</translation></message>
+        <message><source>Direct GPU transfer is unavailable for this adapter and encoder combination.</source><translation>Для этой пары видеокарты и кодировщика прямая передача недоступна.</translation></message>
+        <message><source>New frames / repeats</source><translation>Новые кадры / повторы</translation></message>
         <message><source>Refresh devices</source><translation>Обновить список устройств</translation></message>
         <message><source>Reconnect the device. DesktopReplay retries unavailable audio devices automatically.</source><translation>Подключите устройство снова. DesktopReplay автоматически проверяет его доступность.</translation></message>
         <message><source>Global / active profile</source><translation>Глобальная частота / профиль</translation></message>

@@ -184,6 +184,21 @@ int main(int argc, char** argv) {
     ComPtr<ID3D11RenderTargetView> view; if (FAILED(device->CreateRenderTargetView(frame.texture.Get(),nullptr,&view))) return 4;
     const float color[]={1,0,0,1}; context->ClearRenderTargetView(view.Get(),color);
     frame.cursorVisible=cursor; frame.cursorPosition={80,80}; frame.cursorImage=QImage(24,24,QImage::Format_ARGB32); frame.cursorImage.fill(Qt::white);
+    if (app.arguments().contains("--pool-check")) {
+        dr::Nv12Reader pool;
+        std::vector<std::shared_ptr<ID3D11Texture2D>> held;
+        bool busy = false;
+        const QSize size(1920,1080);
+        for (int i=0; i<6; ++i) {
+            auto slot=pool.convert(frame,frame.texture.Get(),size,busy,&error);
+            if (!slot || busy) return 41;
+            held.push_back(std::move(slot));
+        }
+        if (!pool.saturated(context.Get(),size,size) || pool.saturated(context.Get(),QSize(1280,720),size)) return 42;
+        held.pop_back();
+        if (pool.saturated(context.Get(),size,size) || !pool.convert(frame,frame.texture.Get(),size,busy,&error)) return 43;
+        std::puts("NV12 pool: saturation and reuse OK");
+    }
     const auto bgra = frame.texture;
     ComPtr<ID3D11Texture2D> fp16, unsupported;
     if (formatSwitch) {

@@ -19,6 +19,14 @@ class Nv12Reader {
 public:
     // Submit once, poll before the next capture. A busy staging surface
     // drops the incoming image instead of stalling the game or growing a queue.
+    // Only the capture thread acquires leases. A release on another thread
+    // can make more slots available, but never invalidates a free slot.
+    bool saturated(ID3D11DeviceContext* context, QSize output, QSize source) const {
+        if (context!=m_context.Get() || output!=m_size || source!=m_sourceSize) return false;
+        for (const auto& slot : m_outputs)
+            if (!slot || slot.use_count()==1) return false;
+        return true;
+    }
     bool pending() const { return m_count != 0; }
     bool full() const { return m_count == m_staging.size(); }
     // The upload callback consumes mapped rows synchronously and must not

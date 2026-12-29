@@ -354,7 +354,8 @@ private:
 #endif
     QElapsedTimer m_sampleTime;
     quint64 m_previousFrames = 0;
-    double m_encodedFps = 0;
+    quint64 m_previousFresh = 0;
+    double m_encodedFps = 0, m_freshFps = 0;
     bool m_locked = false, m_resumeOnUnlock = false;
     QElapsedTimer m_lastSaveRequest;
     bool m_captureCursor = true;

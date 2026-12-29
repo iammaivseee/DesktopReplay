@@ -94,6 +94,9 @@ public:
     // encoding can never grow memory without bound.
     void submitFrame(const QImage& frame);
     bool gpuCandidate() const;
+    enum FramePath { Unknown, Direct, Readback, Software };
+    void noteFramePath(FramePath path) { m_path.store(path,std::memory_order_relaxed); }
+    int framePath() const { return m_path.load(std::memory_order_relaxed); }
     int configuredFps() const { return m_config.fps; }
     bool queueLimited() const { return m_clock.nsecsElapsed() < m_throttleUntil.load(std::memory_order_relaxed); }
     int captureFps() const {
@@ -161,6 +164,7 @@ private:
     void audioLoop();
     int64_t m_audioNextPts = 0;
 
+    std::atomic<int> m_path{Unknown};
     ReplayEngineConfig m_config;
     // Configured limit and pressure policy are owned by the application thread.
     // Packet callbacks only read the effective limits.

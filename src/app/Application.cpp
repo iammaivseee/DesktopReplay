@@ -73,6 +73,7 @@ Application::Application(SettingsManager settings, QObject* parent)
         }
         if (m_replay) {
             m_replay->pollAudioInputs();
+            m_library.setCapturePressure(m_replay->captureFps()<m_replay->configuredFps());
             if (!m_meterTimer.isActive()) updateMeter();
             updateAudioWarning();
         }
@@ -90,7 +91,11 @@ Application::Application(SettingsManager settings, QObject* parent)
                 return;
             }
             const auto count = m_replay->encodedFrames();
-            m_encodedFps = (count - m_previousFrames) * 1000.0 / m_sampleTime.restart();
+            const auto fresh = m_replay->freshFrames();
+            const auto interval = m_sampleTime.restart();
+            m_freshFps = (fresh-m_previousFresh)*1000.0/interval;
+            m_previousFresh = fresh;
+            m_encodedFps = (count - m_previousFrames) * 1000.0 / interval;
             m_previousFrames = count;
             MEMORYSTATUSEX memory{};
             memory.dwLength = sizeof(memory);
@@ -299,6 +304,7 @@ bool Application::applyHotkeys(const QString& instant, const QString& selective)
 
 void Application::stopRecording()
 {
+    m_library.setCapturePressure(false);
     endMicrophoneTest();
     m_capture.stop();
 #ifdef DR_HAS_ENCODING
@@ -422,6 +428,8 @@ bool Application::prepareEncoder(const MonitorInfo& monitor, ID3D11Device* devic
         delete engine;
         return false;
     }
+    m_previousFresh = 0;
+    m_freshFps = 0;
     m_previousFrames = 0;
     m_encodedFps = 0;
     m_sampleTime.start();
@@ -1088,6 +1096,7 @@ QVariantMap Application::recordingStats() const
     if (m_replay) {
         return {{"talking", m_replay->talkActive()}, {"limitMiB", int(m_replay->effectiveLimit() >> 20)},
                 {"total", m_replay->totalGpuLoad()}, {"load", m_replay->externalGpuLoad()}, {"target", m_replay->captureFps()},
+                {"fresh",m_freshFps}, {"repeated",std::max(0.0,m_encodedFps-m_freshFps)}, {"path",m_replay->framePath()},
                 {"activeFps",m_replay->configuredFps()}, {"queueLimited",m_replay->queueLimited()},
                 {"encoded", m_encodedFps}, {"idle", m_replay->idle()},
                 {"busy", qulonglong(m_replay->busyFrames())},
@@ -1096,7 +1105,7 @@ QVariantMap Application::recordingStats() const
     }
 #endif
     return {{"talking", false}, {"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
-            {"activeFps",0}, {"queueLimited",false}, {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
+            {"fresh",0.0}, {"repeated",0.0}, {"path",0}, {"activeFps",0}, {"queueLimited",false}, {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
 }
 
 void Application::sessionLocked(bool locked)

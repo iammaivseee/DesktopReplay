@@ -2854,6 +2854,12 @@ ApplicationWindow {
                             }
                         }
                         SettingRow {
+                            title: qsTr("Active capture path")
+                            visible: app.replayActive
+                            value: app.replayEncoder + " · " + [qsTr("Starting…"), "D3D11 → NV12", qsTr("NV12 via RAM"), qsTr("BGRA via CPU")][app.recordingStats.path]
+                            description: app.recordingStats.path > 1 ? qsTr("Direct GPU transfer is unavailable for this adapter and encoder combination.") : ""
+                        }
+                        SettingRow {
                             title: qsTr("Encoder")
                             description: qsTr("Auto first tries the GPU connected to the selected monitor. If unavailable, it tries other encoders.")
                             ThemedComboBox {
@@ -3128,6 +3134,7 @@ ApplicationWindow {
                             }
                         }
                         SettingRow { title: qsTr("Global / active profile"); value: app.videoFps + " / " + (app.replayActive ? app.recordingStats.activeFps + " FPS" : "—") }
+                        SettingRow { title: qsTr("New frames / repeats"); value: app.replayActive ? app.recordingStats.fresh.toFixed(1) + " / " + app.recordingStats.repeated.toFixed(1) + " FPS" : "—" }
                         SettingRow { title: qsTr("Encoding speed"); value: app.replayActive ? app.recordingStats.encoded.toFixed(1) + " FPS" : "—" }
                         SettingRow { title: qsTr("Recording limit"); value: !app.replayActive ? "—" : app.recordingStats.idle ? qsTr("Idle") : app.recordingStats.target + " FPS" }
                         SettingRow { title: qsTr("Display GPU (3D)"); visible: app.recordingStats.total >= 0; value: app.recordingStats.total.toFixed(1) + " %" }
