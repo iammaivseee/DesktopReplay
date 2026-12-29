@@ -3,6 +3,9 @@
 #include "../UpdateFixture.hpp"
 #include "diagnostics/Logger.hpp"
 #include <QApplication>
+#include <QClipboard>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -48,6 +51,37 @@ static QQuickItem* visualChild(QQuickItem* parent, const QString& name, bool hid
 
 #ifdef DR_HAS_ENCODING
 #include "TestSync.hpp"
+
+struct MeterInput final : dr::AudioInput {
+    std::atomic<bool> running{false};
+    dr::AudioDataCallback send;
+    bool start(const dr::AudioCaptureConfig& config, std::function<int64_t()>,
+               dr::AudioDataCallback callback, QString*) override
+    {
+        if (!config.microphone || config.processId || config.synthesizeSilence) return false;
+        send = std::move(callback);
+        running = true;
+        return true;
+    }
+    void tick() {
+        const float samples[]{-0.2f,0.1f};
+        send(samples,1,2,48000,0);
+    }
+    void stop() override { running = false; }
+    bool isRunning() const override { return running; }
+    QString deviceName() const override { return "private-microphone"; }
+};
+
+struct TestApplication final : dr::Application {
+    using Application::Application;
+    mutable MeterInput* meter = nullptr;
+    std::unique_ptr<dr::AudioInput> createProbeInput() const override
+    {
+        auto input = std::make_unique<MeterInput>();
+        meter = input.get();
+        return input;
+    }
+};
 #endif
 
 int main(int argc, char** argv)
@@ -100,7 +134,11 @@ int main(int argc, char** argv)
     CHECK_UI(settings.save());
 
     // Load the controller without initialize(), which starts system services.
+#ifdef DR_HAS_ENCODING
+    TestApplication app(settings);
+#else
     dr::Application app(settings);
+#endif
     if (app.videoMonitorIds().isEmpty()) return 77;
     updateFixture::Network network;
     dr::UpdateChecker updater(network, QStringLiteral(DR_APP_VERSION));
@@ -144,7 +182,65 @@ int main(int argc, char** argv)
     qt.processEvents();
     CHECK_UI(window->property("currentPage").toString()=="Audio/System");
     CHECK_UI(preview("audio-warning"));
+    CHECK_UI(!app.testMicrophone(-1) && !app.testMicrophone(999));
+#ifdef DR_HAS_ENCODING
+    auto untilMeter = [&](auto ready) {
+        QElapsedTimer clock;
+        clock.start();
+        while (!ready() && clock.elapsed()<2500) { qt.processEvents(); QThread::msleep(5); }
+        return ready();
+    };
+    {
+        auto source = std::make_unique<MeterInput>();
+        auto* raw = source.get();
+        std::atomic<bool> open = false;
+        dr::MicrophoneProbe gated(std::move(source),"synthetic",200,[&]{return open.load();});
+        CHECK_UI(untilMeter([&]{return gated.state()==dr::MicrophoneProbe::Listening;}));
+        raw->tick();
+        CHECK_UI(gated.takePeak()==0);
+        open=true;
+        raw->tick();
+        CHECK_UI(qAbs(gated.takePeak()-0.4)<0.001 && gated.takePeak()==0);
+        gated.cancel();
+        CHECK_UI(untilMeter([&]{return gated.state()==dr::MicrophoneProbe::Closed;}));
+    }
+    auto* testButton = window->findChild<QObject*>("testMicrophone");
+    auto* meterBar = window->findChild<QObject*>("microphoneMeter");
+    CHECK_UI(testButton && meterBar && app.micTestAvailable());
+    CHECK_UI(QMetaObject::invokeMethod(testButton,"clicked"));
+    CHECK_UI(untilMeter([&]{return app.micTestState()=="probe";}) && !app.testMicrophone(0));
+    for (int gain : {100,200,0}) {
+        CHECK_UI(app.setRecordingGain(gain,false));
+        app.meter->tick();
+        CHECK_UI(untilMeter([&]{return qAbs(app.microphoneLevel()-0.002*gain)<0.001;}));
+        CHECK_UI(qAbs(meterBar->property("value").toDouble()-app.microphoneLevel())<0.001);
+        CHECK_UI(!app.replayActive() && app.microphoneVolume()==initial.audio.microphoneVolume);
+        if (gain==200 && !previews.isEmpty()) {
+            auto* audioPage = window->findChild<QObject*>("audioScroll");
+            CHECK_UI(audioPage);
+            auto* pane = audioPage->property("contentItem").value<QObject*>();
+            CHECK_UI(pane);
+            pane->setProperty("contentY",pane->property("contentHeight").toDouble()-pane->property("height").toDouble());
+            CHECK_UI(preview("microphone-test"));
+            pane->setProperty("contentY",0);
+        }
+    }
+    app.meter->running=false;
+    CHECK_UI(untilMeter([&]{return app.micTestState()=="failed";}));
+    CHECK_UI(app.testMicrophone(0));
+    app.endMicrophoneTest(); // cancel during startup
+    CHECK_UI(untilMeter([&]{return app.micTestState().isEmpty();}));
+    CHECK_UI(app.testMicrophone(0));
+    app.sessionLocked(true);
+    CHECK_UI(untilMeter([&]{return app.micTestState().isEmpty();}) && !app.testMicrophone(0));
+    app.sessionLocked(false);
+    CHECK_UI(app.testMicrophone(0));
+    CHECK_UI(untilMeter([&]{return app.micTestState()=="probe";}));
+#endif
     CHECK_UI(window->setProperty("currentPage","Overview"));
+#ifdef DR_HAS_ENCODING
+    CHECK_UI(untilMeter([&]{return app.micTestState().isEmpty();}));
+#endif
     notice->setProperty("visible", false);
     CHECK_UI(status->setProperty("warning",warning));
     qt.processEvents();
@@ -616,6 +712,19 @@ int main(int argc, char** argv)
     CHECK_UI(preview("buffer"));
     CHECK_UI(window->setProperty("currentPage", "Settings/App"));
     qt.processEvents();
+    const auto report = app.diagnosticReport();
+    const auto summary = QJsonDocument::fromJson(report.toUtf8()).object();
+    CHECK_UI(summary["version"].toString()==app.version() && summary["limitMiB"].toInt()==512);
+    CHECK_UI(!report.contains(directory.path()) && !report.contains("private-microphone"));
+    for (auto it=summary.constBegin(); it!=summary.constEnd(); ++it)
+        CHECK_UI(it.key()=="version" || it.value().isDouble() || it.value().isBool());
+    auto* summaryLabel = window->findChild<QObject*>("recordingSummary");
+    CHECK_UI(summaryLabel && summaryLabel->property("text").toString()==app.recordingSummary());
+    if (qt.platformName()=="offscreen") {
+        auto* copy = window->findChild<QObject*>("copyDiagnostics");
+        CHECK_UI(copy && QMetaObject::invokeMethod(copy,"clicked"));
+        CHECK_UI(qt.clipboard()->text()==report);
+    }
     if (!previews.isEmpty()) {
         auto* scroll = window->findChild<QObject*>("settingsScroll");
         CHECK_UI(scroll);

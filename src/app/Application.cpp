@@ -55,6 +55,12 @@ Application::Application(SettingsManager settings, QObject* parent)
 
     m_selectionTimer.setSingleShot(true);
     connect(&m_selectionTimer, &QTimer::timeout, this, &Application::cancelSelectiveSave);
+#ifdef DR_HAS_ENCODING
+    m_audioInputNames = {tr("System default")};
+    m_audioInputIds = {QString()};
+#endif
+    m_meterTimer.setInterval(80);
+    connect(&m_meterTimer, &QTimer::timeout, this, &Application::updateMeter);
     m_statsTimer.setInterval(500);
     connect(&m_statsTimer, &QTimer::timeout, this, [this] {
 #ifdef DR_HAS_ENCODING
@@ -67,6 +73,7 @@ Application::Application(SettingsManager settings, QObject* parent)
         }
         if (m_replay) {
             m_replay->pollAudioInputs();
+            if (!m_meterTimer.isActive()) updateMeter();
             updateAudioWarning();
         }
         if (m_replay && m_sampleTime.isValid() && m_sampleTime.elapsed() >= 1900) {
@@ -285,6 +292,7 @@ bool Application::applyHotkeys(const QString& instant, const QString& selective)
 
 void Application::stopRecording()
 {
+    endMicrophoneTest();
     m_capture.stop();
 #ifdef DR_HAS_ENCODING
     delete m_replay;
@@ -542,15 +550,6 @@ int Application::replayPendingExports() const
     return 0;
 }
 
-float Application::microphoneLevel() const
-{
-#ifdef DR_HAS_ENCODING
-    return m_replay ? m_replay->microphoneLevel() : 0.0f;
-#else
-    return 0.0f;
-#endif
-}
-
 void Application::updateAudioWarning()
 {
 #ifdef DR_HAS_ENCODING
@@ -650,6 +649,7 @@ bool Application::setRecordingGain(int percent, bool persist)
 {
     percent = std::clamp(percent, 0, kMaxMicrophoneVolume);
 #ifdef DR_HAS_ENCODING
+    if (m_probe) m_probe->setGain(percent);
     if (m_replay) m_replay->setMicrophoneVolume(percent);
 #endif
     if (!persist || percent == microphoneVolume()) return true;
@@ -660,6 +660,7 @@ bool Application::setRecordingGain(int percent, bool persist)
     if (!m_settings.save()) {
         m_settings.setSettings(previous);
 #ifdef DR_HAS_ENCODING
+        if (m_probe) m_probe->setGain(previous.audio.microphoneVolume);
         if (m_replay) m_replay->setMicrophoneVolume(previous.audio.microphoneVolume);
 #endif
         emit audioSettingsChanged();
@@ -1095,6 +1096,7 @@ void Application::sessionLocked(bool locked)
     if (locked == m_locked) return;
     m_locked = locked;
     if (locked) {
+        endMicrophoneTest();
         m_resumeOnUnlock = replayActive();
         if (m_resumeOnUnlock) {
             cancelSelectiveSave();

@@ -184,7 +184,7 @@ TEST_F(UpdateTest, PackagedInstallerFromLocalFixture)
     QCryptographicHash digest(QCryptographicHash::Sha256);
     ASSERT_TRUE(digest.addData(&file));
     const auto sha = "sha256:"+QString::fromLatin1(digest.result().toHex());
-    for (const auto& installed : {"1.0.0","1.5.0","1.5.1"}) {
+    for (const auto& installed : {"1.0.0","1.5.0","1.5.1","1.5.2","1.6.0","1.7.0"}) {
         ASSERT_TRUE(file.seek(0));
         dr::UpdateChecker client(network, installed, root.path());
         client.check();

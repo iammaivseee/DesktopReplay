@@ -2,6 +2,22 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Active</source><translation>Активен</translation></message>
+        <message><source>Replay memory</source><translation>Память буфера</translation></message>
+        <message><source>Anonymous report</source><translation>Обезличенный отчёт</translation></message>
+        <message><source>Only counters and recording status. No paths or device names.</source><translation>Только показатели и состояние записи. Без путей и названий устройств.</translation></message>
+        <message><source>Copy report</source><translation>Копировать отчёт</translation></message>
+        <message><source>Report copied</source><translation>Отчёт скопирован</translation></message>
+        <message><source>Connecting…</source><translation>Подключение…</translation></message>
+        <message><source>Input unavailable. Check the device and microphone permissions.</source><translation>Вход недоступен. Проверьте устройство и разрешения микрофона.</translation></message>
+        <message><source>Hold %1 to talk.</source><translation>Для разговора удерживайте %1.</translation></message>
+        <message><source>Speak now. The test stops after 15 seconds.</source><translation>Говорите. Проверка завершится через 15 секунд.</translation></message>
+        <message><source>Microphone test</source><translation>Проверка микрофона</translation></message>
+        <message><source>Showing the current recording level.</source><translation>Показан уровень микрофона в текущей записи.</translation></message>
+        <message><source>Checks the selected input and gain without saving audio. Push-to-Talk applies.</source><translation>Проверяет выбранный вход и усиление без сохранения звука. Учитывает Push-to-Talk.</translation></message>
+        <message><source>Stop test</source><translation>Остановить</translation></message>
+        <message><source>Test microphone</source><translation>Проверить микрофон</translation></message>
+        <message><source>Cannot start microphone test</source><translation>Не удалось начать проверку микрофона</translation></message>
         <message><source>Wait for saving, trimming or export to finish before installing.</source><translation>Перед установкой дождитесь завершения сохранения, обрезки или экспорта.</translation></message>
         <message><source>Save your project or discard your edits before installing.</source><translation>Перед установкой сохраните проект или отмените правки в редакторе.</translation></message>
         <message><source>Save the selected replay or close the duration menu first.</source><translation>Сначала сохраните выбранный повтор или закройте меню длительности.</translation></message>
@@ -985,6 +1001,14 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Recording is stopped.</source><translation>Запись остановлена.</translation></message>
+        <message><source>Static scene. Repeated frames are skipped.</source><translation>Статичная сцена. Повторяющиеся кадры пропускаются.</translation></message>
+        <message><source>The adaptive profile reduced the frame rate under GPU load.</source><translation>Адаптивный профиль снизил частоту кадров из-за нагрузки на видеокарту.</translation></message>
+        <message><source>The GPU queue filled during this session.</source><translation>Во время записи переполнялась очередь видеокарты.</translation></message>
+        <message><source>New frames replaced frames waiting for encoding.</source><translation>Новые кадры заменяли кадры в очереди кодировщика.</translation></message>
+        <message><source>The encoder restarted.</source><translation>Кодировщик перезапускался.</translation></message>
+        <message><source>Low memory reduced the buffer limit.</source><translation>Из-за нехватки памяти лимит буфера уменьшен.</translation></message>
+        <message><source>No overload or missing audio detected.</source><translation>Перегрузок и потери источников звука не обнаружено.</translation></message>
         <message><source>Unavailable saved output</source><translation>Сохранённое устройство вывода недоступно</translation></message>
         <message><source>No microphone or system audio. Check Audio settings.</source><translation>Нет звука с микрофона и компьютера. Проверьте раздел «Звук».</translation></message>
         <message><source>Microphone unavailable. Check Audio settings.</source><translation>Микрофон недоступен. Проверьте раздел «Звук».</translation></message>

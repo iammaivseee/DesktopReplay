@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 #include <QThread>
 #include <dxgi1_2.h>
+#include <psapi.h>
 #include <cstdio>
 extern "C" {
 #include <libavcodec/packet.h>
@@ -89,7 +90,9 @@ int main(int argc, char** argv) {
     config.captureVendorId = amd ? 0x1002 : hybrid ? 0x8086 : 0x10de;
     const bool stress = app.arguments().contains("--stress");
     const bool pressure = app.arguments().contains("--pressure");
-    const int duration = pressure ? 26 : stress ? (app.arguments().contains("--soak") ? 180 : 36) : resume ? 8 : 6;
+    const bool hour = app.arguments().contains("--hour");
+    if (hour && (stress || pressure || idle || resume || formatSwitch || app.arguments().contains("--desktop"))) return 35;
+    const int duration = hour ? 3660 : pressure ? 26 : stress ? (app.arguments().contains("--soak") ? 180 : 36) : resume ? 8 : 6;
     const bool dirty = app.arguments().contains("--dirty");
     const bool duplicates = app.arguments().contains("--duplicates");
     const bool refreshShape = app.arguments().contains("--refresh-shape");
@@ -225,6 +228,7 @@ int main(int argc, char** argv) {
     }
     using Clock = std::chrono::steady_clock;
     std::vector<double> times;
+    if (hour) times.reserve(size_t(config.fps)*duration);
     auto submit = [&](int i) {
         frame.hasNewImage = (!pointerOnly && !duplicates) || i == 0;
         if (dirty) frame.changedArea = QRect(400, 400, 64, 64);
@@ -300,6 +304,18 @@ int main(int argc, char** argv) {
         }
         if (!idle && (!resume || i > config.fps * (duration - 3)) && !submit(i)) { std::printf("Submit failed: %s\n",qPrintable(error)); return 7; }
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now()-before).count());
+        if (hour && i % (60*config.fps)==0) {
+            const auto stats = engine.stats();
+            PROCESS_MEMORY_COUNTERS_EX memory{};
+            if (!GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),
+                                      sizeof(memory))) return 36;
+            std::printf("minute=%d privateMiB=%.3f ringMiB=%.3f packets=%zu evicted=%llu seconds=%.2f restarts=%llu\n",
+                i / (60*config.fps), memory.PrivateUsage/1048576.0, stats.memoryBytes/1048576.0,
+                size_t(stats.packetCount), stats.evictedPackets, stats.durationSeconds, engine.encoderRestarts());
+            std::fflush(stdout);
+            if (!stats.evictedPackets || stats.durationSeconds < 6.0
+                || stats.durationSeconds > config.bufferSeconds + 0.1 || engine.encoderRestarts()) return 37;
+        }
         if ((stress || saveUnderLoad) && i >= config.fps * nextSave) {
             nextSave += 4;
             const auto stats = engine.stats();
@@ -334,7 +350,7 @@ int main(int argc, char** argv) {
         if (!engine.gpuCandidate()) return 15;
     }
     if (pressure) {
-        if (saveUnderLoad && nextSave <= duration) return 34;
+        if (saveUnderLoad && nextSave <= duration) return 38;
         std::printf("Minimum target=%d final=%d restarts=%llu\n", lowest, engine.captureFps(), engine.encoderRestarts());
         if (engine.encoderRestarts() || finalStats.durationSeconds < 6.0) return 31;
     }

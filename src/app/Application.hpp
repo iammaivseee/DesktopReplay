@@ -5,6 +5,9 @@
 
 #include "capture/CaptureManager.hpp"
 #include "audio/MicrophoneGain.hpp"
+#ifdef DR_HAS_ENCODING
+#include "audio/MicrophoneProbe.hpp"
+#endif
 #include "replay/ReplayFramePipeline.hpp"
 #include "presentation/ThemeManager.hpp"
 #include "settings/SettingsManager.hpp"
@@ -65,7 +68,10 @@ class Application : public QObject {
     Q_PROPERTY(bool echoCancellation READ echoCancellation NOTIFY audioSettingsChanged)
     Q_PROPERTY(QString audioWarning READ audioWarning NOTIFY audioWarningChanged)
     Q_PROPERTY(bool microphoneActive READ microphoneActive NOTIFY replayStatsChanged)
-    Q_PROPERTY(float microphoneLevel READ microphoneLevel NOTIFY replayStatsChanged)
+    Q_PROPERTY(float microphoneLevel READ microphoneLevel NOTIFY meterChanged)
+    Q_PROPERTY(QString micTestState READ micTestState NOTIFY meterChanged)
+    Q_PROPERTY(bool micTestAvailable READ micTestAvailable CONSTANT)
+    Q_PROPERTY(QString recordingSummary READ recordingSummary NOTIFY replayStatsChanged)
     Q_PROPERTY(QString microphoneDevice READ microphoneDevice NOTIFY replayStatsChanged)
     Q_PROPERTY(QStringList audioInputNames READ audioInputNames CONSTANT)
     Q_PROPERTY(int audioInputIndex READ audioInputIndex NOTIFY audioSettingsChanged)
@@ -176,7 +182,14 @@ public:
     int replayGopCount() const;
     int replayEvictedPackets() const;
     int replayPendingExports() const;
-    float microphoneLevel() const;
+    float microphoneLevel() const { return m_meter; }
+    QString micTestState() const { return m_testState; }
+    bool micTestAvailable() const { return !m_audioInputIds.isEmpty(); }
+    Q_INVOKABLE bool testMicrophone(int index);
+    Q_INVOKABLE void endMicrophoneTest();
+    QString recordingSummary() const;
+    QString diagnosticReport() const;
+    Q_INVOKABLE void copyDiagnostics() const;
     bool microphoneActive() const;
     QString audioWarning() const { return m_audioWarning; }
     QString microphoneDevice() const;
@@ -279,6 +292,7 @@ signals:
     void videoSettingsChanged();
     void videoCheckChanged();
     void audioSettingsChanged();
+    void meterChanged();
     void audioWarningChanged();
     void hotkeySettingsChanged();
     // Emitted for every save attempt so the shell can show a toast even when
@@ -290,6 +304,11 @@ signals:
     void selectiveSaveClosed();
     void replayPresetsChanged();
     void lastReplayDurationChanged();
+
+#ifdef DR_HAS_ENCODING
+protected:
+    virtual std::unique_ptr<AudioInput> createProbeInput() const;
+#endif
 
 private:
     void persistTheme();
@@ -323,7 +342,14 @@ private:
     GlobalHotkey* m_hotkeys = nullptr;
     ReplayFramePipeline m_pipeline;
     void stopRecording();
-    QTimer m_statsTimer;
+    QTimer m_statsTimer, m_meterTimer;
+    QElapsedTimer m_testClock;
+    float m_meter = 0;
+    QString m_testState;
+    void updateMeter();
+#ifdef DR_HAS_ENCODING
+    std::unique_ptr<MicrophoneProbe> m_probe;
+#endif
     QElapsedTimer m_sampleTime;
     quint64 m_previousFrames = 0;
     double m_encodedFps = 0;

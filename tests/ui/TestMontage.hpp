@@ -107,8 +107,22 @@ inline int montage(bool stress)
         std::printf("duration=%.6f\n",len.trimmed().toDouble());
         if (qAbs(len.trimmed().toDouble()-19.)>0.034) return 7;
     }
-    for (int ms : {4750,5100,7700,8050,14800,15000,18500}) {
-        const double system = level(decode(out,0,ms),600), mic = level(decode(out,1,ms),1000);
+    // Decode each complete track once. A short seek near EOF can yield an
+    // incomplete pipe read, and isolated samples alone miss a truncated tail.
+    auto pcm = [&](int index) {
+        return run("ffmpeg",{"-v","error","-xerror","-nostdin","-i",out,
+                             "-map",QString("0:a:%1").arg(index),"-ar","48000","-ac","1","-f","f32le","pipe:1"});
+    };
+    const auto systemPcm=pcm(0), micPcm=pcm(1);
+    constexpr int bytesPerMs = 48 * sizeof(float);
+    for (const auto* track : {&systemPcm,&micPcm}) {
+        std::printf("decoded samples=%lld\n",static_cast<long long>(track->size()/sizeof(float)));
+        // AAC padding may contribute up to one additional 1024-sample block.
+        if (qAbs(track->size()-19000*bytesPerMs)>1024*int(sizeof(float))) return 8;
+    }
+    for (int ms : {4750,5100,7700,8050,14800,15000,18500,18850}) {
+        const auto system=level(systemPcm.mid(ms*bytesPerMs,100*bytesPerMs),600);
+        const auto mic=level(micPcm.mid(ms*bytesPerMs,100*bytesPerMs),1000);
         std::printf("ms=%d system=%.4f mic=%.4f\n",ms,system,mic);
         const bool quiet = ms>=5000 && ms<8000;
         if (system<0.10 || mic<0 || (quiet ? mic>0.001 : mic<0.10)) return 8;

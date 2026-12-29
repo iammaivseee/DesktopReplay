@@ -3099,6 +3099,33 @@ ApplicationWindow {
                     Panel {
                         visible: window.currentPage === "Settings/App"
                         heading: qsTr("Recording performance")
+                        Label {
+                            objectName: "recordingSummary"
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            color: window.t.textPrimary; text: app.recordingSummary
+                        }
+                        SettingRow {
+                            title: qsTr("Replay memory")
+                            value: app.replayMemoryMiB.toFixed(1) + " / " + app.recordingStats.limitMiB + " MiB"
+                        }
+                        SettingRow {
+                            title: qsTr("System audio")
+                            value: !app.systemAudioEnabled ? qsTr("Off") : app.audioActive ? qsTr("Active") : qsTr("Not recording")
+                        }
+                        SettingRow {
+                            title: qsTr("Microphone")
+                            value: !app.microphoneEnabled ? qsTr("Off") : !app.microphoneActive ? qsTr("Not recording")
+                                : app.sources.talkKey > 0 && !app.recordingStats.talking ? qsTr("Muted") : qsTr("Active")
+                        }
+                        SettingRow {
+                            title: qsTr("Anonymous report")
+                            description: qsTr("Only counters and recording status. No paths or device names.")
+                            ActionButton {
+                                objectName: "copyDiagnostics"
+                                text: qsTr("Copy report")
+                                onClicked: { app.copyDiagnostics(); toast.show(qsTr("Report copied"), true) }
+                            }
+                        }
                         SettingRow { title: qsTr("Encoding speed"); value: app.replayActive ? app.recordingStats.encoded.toFixed(1) + " FPS" : "—" }
                         SettingRow { title: qsTr("Recording limit"); value: !app.replayActive ? "—" : app.recordingStats.idle ? qsTr("Idle") : app.recordingStats.target + " FPS" }
                         SettingRow { title: qsTr("Display GPU (3D)"); visible: app.recordingStats.total >= 0; value: app.recordingStats.total.toFixed(1) + " %" }
@@ -3121,6 +3148,11 @@ ApplicationWindow {
             }
             ScrollView {
                 id: audioScroll
+                objectName: "audioScroll"
+                readonly property bool canTest: visible && window.visible && window.visibility !== Window.Minimized
+                readonly property bool testing: ["opening","live","probe"].indexOf(app.micTestState) >= 0
+                onCanTestChanged: if (!canTest && app.micTestState) app.endMicrophoneTest()
+                onDraftMicDeviceChanged: if (app.micTestState) app.endMicrophoneTest()
                 anchors.fill: parent
                 visible: window.currentPage === "Audio/System"
                 clip: true
@@ -3329,9 +3361,16 @@ ApplicationWindow {
                         }
                         SettingRow {
                             title: qsTr("Input level")
-                            description: qsTr("Speak into the microphone to check the signal while recording is active")
+                            description: app.micTestState === "opening" ? qsTr("Connecting…")
+                                : app.micTestState === "failed" ? qsTr("Input unavailable. Check the device and microphone permissions.")
+                                : audioScroll.testing && app.sources.talkKey > 0
+                                ? qsTr("Hold %1 to talk.").arg([ "", "V", "C", "F6", "F7", "F8", qsTr("Mouse 4"), qsTr("Mouse 5"), qsTr("Right Ctrl") ][app.sources.talkKey])
+                                : audioScroll.testing ? qsTr("Speak now. The test stops after 15 seconds.")
+                                : qsTr("Speak into the microphone to check the signal while recording is active")
                             ProgressBar {
                                 id: micMeter
+                                objectName: "microphoneMeter"
+                                Accessible.name: qsTr("Input level")
                                 width: 245; from: 0; to: 1; value: app.microphoneLevel
                                 background: Rectangle { implicitWidth: 245; implicitHeight: 10; radius: 5; color: window.t.controlBackground; border.color: window.t.borderColor }
                                 contentItem: Item {
@@ -3342,6 +3381,22 @@ ApplicationWindow {
                                         radius: 5
                                         color: micMeter.value >= 0.95 ? window.t.warningColor : window.t.accentColor
                                     }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            visible: app.micTestAvailable
+                            title: qsTr("Microphone test")
+                            description: app.micTestState === "live" ? qsTr("Showing the current recording level.")
+                                : qsTr("Checks the selected input and gain without saving audio. Push-to-Talk applies.")
+                            ActionButton {
+                                objectName: "testMicrophone"
+                                enabled: audioScroll.canTest && app.micTestState !== "closing"
+                                text: audioScroll.testing ? qsTr("Stop test") : qsTr("Test microphone")
+                                onClicked: {
+                                    if (audioScroll.testing) app.endMicrophoneTest()
+                                    else if (!app.testMicrophone(audioScroll.draftMicDevice))
+                                        toast.show(qsTr("Cannot start microphone test"), false)
                                 }
                             }
                         }
