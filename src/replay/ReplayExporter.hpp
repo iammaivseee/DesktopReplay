@@ -49,6 +49,8 @@ public:
     // is shutting down.
     quint64 enqueue(ReplayExportJob job);
     int pendingJobs() const;
+    // Worst-case extra data if the live ring rolls over before these saves finish.
+    quint64 pendingRingBytes(const ReplayExportJob& candidate) const;
 
     // Finishes the current job and any queued exports, then joins the worker.
     void shutdown();
@@ -69,7 +71,7 @@ private:
     std::deque<ReplayExportJob> m_queue;
     quint64 m_nextId = 1;
     bool m_shutdown = false;
-    bool m_writing = false;
+    const ReplayExportJob* m_active = nullptr; // worker stack, protected by m_mutex
 
     std::thread m_thread;
 };

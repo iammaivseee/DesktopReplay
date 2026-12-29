@@ -34,6 +34,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 namespace dr {
@@ -97,6 +98,9 @@ Application::Application(SettingsManager settings, QObject* parent)
             m_previousFresh = fresh;
             m_encodedFps = (count - m_previousFrames) * 1000.0 / interval;
             m_previousFrames = count;
+            PROCESS_MEMORY_COUNTERS_EX usage{};
+            if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&usage), sizeof(usage)))
+                m_privateMiB = usage.PrivateUsage / 1048576.0;
             MEMORYSTATUSEX memory{};
             memory.dwLength = sizeof(memory);
             if (GlobalMemoryStatusEx(&memory))
@@ -1094,7 +1098,8 @@ QVariantMap Application::recordingStats() const
 {
 #ifdef DR_HAS_ENCODING
     if (m_replay) {
-        return {{"talking", m_replay->talkActive()}, {"limitMiB", int(m_replay->effectiveLimit() >> 20)},
+        return {{"privateMiB",m_privateMiB}, {"retainedMiB",ReplayBuffer::retainedBytes()/1048576.0},
+                {"talking", m_replay->talkActive()}, {"limitMiB", int(m_replay->effectiveLimit() >> 20)},
                 {"total", m_replay->totalGpuLoad()}, {"load", m_replay->externalGpuLoad()}, {"target", m_replay->captureFps()},
                 {"fresh",m_freshFps}, {"repeated",std::max(0.0,m_encodedFps-m_freshFps)}, {"path",m_replay->framePath()},
                 {"activeFps",m_replay->configuredFps()}, {"queueLimited",m_replay->queueLimited()},
@@ -1104,7 +1109,7 @@ QVariantMap Application::recordingStats() const
                 {"restarts", qulonglong(m_replay->encoderRestarts())}};
     }
 #endif
-    return {{"talking", false}, {"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
+    return {{"privateMiB",0.0}, {"retainedMiB",0.0}, {"talking", false}, {"limitMiB", replayMemoryLimitMiB()}, {"total", -1.0}, {"load", -1.0}, {"target", 0},
             {"fresh",0.0}, {"repeated",0.0}, {"path",0}, {"activeFps",0}, {"queueLimited",false}, {"encoded", 0.0}, {"idle", false}, {"busy", 0}, {"superseded", 0}, {"restarts", 0}};
 }
 
@@ -1338,6 +1343,18 @@ bool Application::enqueueReplay(ReplayExportJob job, const QDateTime& requestedA
     if (!m_exporter || job.packets.empty()) {
         emit replaySaveFinished(false, tr("The replay export queue or snapshot is not available."), {});
         return false;
+    }
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof(memory);
+    if (GlobalMemoryStatusEx(&memory)) {
+        // Ring packets are already allocated. Budget for their replacement
+        // during a slow write, counting shared video/audio across jobs once.
+        const quint64 reserve = std::min<quint64>(256ull << 20, memory.ullTotalPhys / 16);
+        const quint64 budget = memory.ullAvailPhys - std::min<quint64>(reserve, memory.ullAvailPhys);
+        if (m_exporter->pendingRingBytes(job) > budget) {
+            emit replaySaveFinished(false, tr("Low memory. Choose a shorter replay or wait for the current save to finish."), {});
+            return false;
+        }
     }
     const double actualSeconds = frozenReplayDuration(job);
     const double seconds = job.requestedSeconds;

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <unordered_set>
 
 namespace dr {
 
@@ -43,7 +44,29 @@ quint64 ReplayExporter::enqueue(ReplayExportJob job)
 int ReplayExporter::pendingJobs() const
 {
     std::lock_guard lock(m_mutex);
-    return static_cast<int>(m_queue.size()) + int(m_writing);
+    return static_cast<int>(m_queue.size()) + int(m_active != nullptr);
+}
+
+quint64 ReplayExporter::pendingRingBytes(const ReplayExportJob& candidate) const
+{
+    std::lock_guard lock(m_mutex);
+    std::unordered_set<const ReplayPacket*> seen;
+    quint64 bytes = 0;
+    auto count = [&](const ReplayExportJob& job) {
+        for (const auto* track : {&job.packets, &job.audioPackets, &job.micPackets}) {
+            for (const auto& packet : *track) {
+                if (!packet) continue;
+                const auto* original = packet->owner ? packet->owner.get() : packet.get();
+                // Already evicted data is reflected in available physical memory.
+                if (!original->retired.load(std::memory_order_acquire) && seen.insert(original).second)
+                    bytes += original->memoryBytes;
+            }
+        }
+    };
+    if (m_active) count(*m_active);
+    for (const auto& job : m_queue) count(job);
+    count(candidate);
+    return bytes;
 }
 
 void ReplayExporter::shutdown()
@@ -76,11 +99,11 @@ void ReplayExporter::workerLoop()
             }
             job = std::move(m_queue.front());
             m_queue.pop_front();
-            m_writing = true;
+            m_active = &job;
         }
         runJob(job);
         std::lock_guard lock(m_mutex);
-        m_writing = false;
+        m_active = nullptr;
     }
 }
 

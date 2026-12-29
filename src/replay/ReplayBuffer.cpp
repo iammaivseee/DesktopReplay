@@ -14,11 +14,23 @@ namespace dr {
 namespace {
 
 constexpr size_t kOverheadBytes = 64;
+std::atomic_size_t retained{0};
+
+// Called once under the owning ring's lock. The ring still holds a strong
+// reference until the counter has been updated, even if an export ends now.
+void retire(const ReplayPacketPtr& p)
+{
+    if (p.use_count() <= 1) return;
+    retained.fetch_add(p->memoryBytes, std::memory_order_relaxed);
+    p->retired.store(true, std::memory_order_release);
+}
 
 }  // namespace
 
 ReplayPacket::~ReplayPacket()
 {
+    if (retired.load(std::memory_order_acquire))
+        retained.fetch_sub(memoryBytes, std::memory_order_relaxed);
     if (packet != nullptr) {
         av_packet_free(&packet);
     }
@@ -38,6 +50,7 @@ void extendStillFrame(std::vector<ReplayPacketPtr>& snapshot, int64_t endPts, in
     last->captureTimeNs = original->captureTimeNs;
     last->sessionId = original->sessionId;
     last->memoryBytes = original->memoryBytes;
+    last->owner = original->owner ? original->owner : original;
     snapshot.back() = std::move(last);
 }
 
@@ -86,10 +99,15 @@ void ReplayBuffer::push(const AVPacket& packet, int64_t captureTimeNs, uint64_t 
     m_keyframes += m_packets.back()->keyframe;
 }
 
+ReplayBuffer::~ReplayBuffer() { clear(); }
+
+size_t ReplayBuffer::retainedBytes() { return retained.load(std::memory_order_relaxed); }
+
 void ReplayBuffer::clear(std::optional<int64_t> firstKeyPts)
 {
     std::lock_guard lock(m_mutex);
     m_firstKeyPts = firstKeyPts;
+    for (const auto& packet : m_packets) retire(packet);
     m_packets.clear();
     m_memoryBytes = 0;
     m_keyframes = 0;
@@ -124,6 +142,7 @@ void ReplayBuffer::popFrontLocked()
 {
     m_memoryBytes -= m_packets.front()->memoryBytes;
     m_keyframes -= m_packets.front()->keyframe;
+    retire(m_packets.front());
     m_packets.pop_front();
     ++m_evicted;
 }

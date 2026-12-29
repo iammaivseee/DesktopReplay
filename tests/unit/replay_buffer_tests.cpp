@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "replay/ReplayBuffer.hpp"
+#include "replay/ReplayExporter.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -50,6 +51,36 @@ void pushFrames(ReplayBuffer& buffer, int first, int count, int gop, uint64_t se
 }
 
 }  // namespace
+
+TEST(ReplayBuffer, RetentionCountsEachPayloadOnceAcrossSnapshotsAndRestart)
+{
+    const auto base = ReplayBuffer::retainedBytes();
+    ReplayExporter exporter;
+    for (int cycle = 0; cycle < 100; ++cycle) {
+        ReplayExportJob save;
+        size_t bytes = 0;
+        {
+            ReplayBuffer ring;
+            pushFrames(ring, 0, 60, 10);
+            bytes = ring.stats().memoryBytes;
+            auto selection = ring.snapshotLastSeconds(10);
+            save.packets = ring.snapshotLastSeconds(10, 70, 15);
+            ASSERT_NE(save.packets.back(), selection.back());
+            save.audioPackets = selection; // repeated references, including the original tail
+            EXPECT_EQ(exporter.pendingRingBytes(save), bytes);
+            ring.trim(0.6, 0);
+            EXPECT_EQ(ReplayBuffer::retainedBytes() - base, bytes - ring.stats().memoryBytes);
+            EXPECT_EQ(exporter.pendingRingBytes(save), ring.stats().memoryBytes);
+            if (cycle % 2) ring.clear();
+        }
+        EXPECT_EQ(ReplayBuffer::retainedBytes() - base, bytes);
+        EXPECT_EQ(exporter.pendingRingBytes(save), 0);
+        save.audioPackets.clear();
+        EXPECT_EQ(ReplayBuffer::retainedBytes() - base, bytes);
+        save.packets.clear();
+        ASSERT_EQ(ReplayBuffer::retainedBytes(), base);
+    }
+}
 
 TEST(ReplayBuffer, StillEndSelectsGopWithoutExtendingLiveRing)
 {

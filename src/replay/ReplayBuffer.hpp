@@ -2,6 +2,7 @@
 
 #include <QString>
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -22,6 +23,9 @@ struct ReplayPacket {
     bool keyframe = false;
     size_t memoryBytes = 0;
 
+    // A snapshot may override the duration while sharing the original AVBuffer.
+    std::shared_ptr<const ReplayPacket> owner;
+    mutable std::atomic_bool retired{false};
     ReplayPacket() = default;
     ~ReplayPacket();
     ReplayPacket(const ReplayPacket&) = delete;
@@ -52,6 +56,8 @@ public:
     // any packet, because audio packets have no keyframe dependency.
     explicit ReplayBuffer(int timeBaseNum = 1, int timeBaseDen = 30, bool gopAligned = true);
 
+    ~ReplayBuffer();
+    static size_t retainedBytes();
     void push(const AVPacket& packet, int64_t captureTimeNs, uint64_t sessionId);
     // After a live track change, ignore delayed packets from the previous GOP.
     void clear(std::optional<int64_t> firstKeyPts = std::nullopt);

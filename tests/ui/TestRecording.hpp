@@ -130,7 +130,9 @@ inline int earlySave()
         QFile other(name);
         if (!other.open(QIODevice::WriteOnly | QIODevice::NewOnly) || other.write("other")!=5) return 16;
     }
+    const auto held = exporter.pendingRingBytes(job);
     if (!exporter.enqueue(job)) return 7;
+    if (exporter.pendingRingBytes(job) != held) return 19;
     job.reservedBytes = std::numeric_limits<quint64>::max();
     if (!exporter.enqueue(job)) return 8;
     proceed.set_value();
@@ -153,6 +155,28 @@ inline int earlySave()
         if (level(sys,600)<0.025 || level(mic,1000)<0.025 ||
             level(sys,1000)>0.001 || level(mic,600)>0.001) return 11;
     }
+    // Hold four overlapping snapshots at a time behind a slow worker.
+    // Drain via shutdown and account for every accepted request.
+    dr::ReplayExporter stress;
+    int completed = 0, rejected = 0;
+    QObject::connect(&stress, &dr::ReplayExporter::exportStarted,
+        [](quint64, const QString&) { QThread::msleep(5); });
+    QObject::connect(&stress, &dr::ReplayExporter::exportFinished,
+        [&](quint64, bool ok, const QString&, const QString& file, double, double) {
+            if (ok && QFileInfo(file).size() > 0) ++completed;
+            else ++rejected;
+        });
+    job.reservedBytes = 1024;
+    QElapsedTimer deadline;
+    deadline.start();
+    for (int i = 0; i < 100; ++i) {
+        while (stress.pendingJobs() >= 4 && deadline.elapsed() < 30000) QThread::msleep(2);
+        job.fileNameBase = QString("Overlap_%1").arg(i);
+        if (!stress.enqueue(job)) return 20;
+    }
+    stress.shutdown();
+    if (completed != 100 || rejected || stress.pendingJobs() ||
+        QDir(tmp.path()).entryList({"Overlap_*.mp4"}, QDir::Files).size() != 100) return 21;
     return 0;
 }
 

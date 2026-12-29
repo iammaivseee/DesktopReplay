@@ -2958,7 +2958,9 @@ ApplicationWindow {
                             }
                         }
                         SettingRow { title: qsTr("Currently buffered"); value: app.replayBufferSeconds.toFixed(1) + qsTr(" s") }
-                        SettingRow { title: qsTr("Memory in use"); value: app.replayMemoryMiB.toFixed(1) + " / " + app.recordingStats.limitMiB + " MiB" }
+                        SettingRow { title: qsTr("Replay ring"); value: app.replayMemoryMiB.toFixed(1) + " / " + app.recordingStats.limitMiB + " MiB" }
+                        SettingRow { title: qsTr("Held outside the ring by saves"); value: app.recordingStats.retainedMiB.toFixed(1) + " MiB" }
+                        SettingRow { title: qsTr("Process private memory"); value: app.recordingStats.privateMiB > 0 ? app.recordingStats.privateMiB.toFixed(1) + " MiB" : "—" }
                         SettingRow { title: qsTr("Estimated size at target bitrate"); value: Math.ceil(mainScroll.mibPerSecond * mainScroll.bufferDurationDraft) + " MiB" }
                         SettingRow {
                             title: qsTr("Estimated history within limit")

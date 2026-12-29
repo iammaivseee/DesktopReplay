@@ -2,6 +2,9 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Replay ring</source><translation>Кольцевой буфер</translation></message>
+        <message><source>Held outside the ring by saves</source><translation>Данные сохранений вне буфера</translation></message>
+        <message><source>Process private memory</source><translation>Частная память процесса</translation></message>
         <message><source>Active capture path</source><translation>Путь обработки кадра</translation></message>
         <message><source>Starting…</source><translation>Запуск…</translation></message>
         <message><source>NV12 via RAM</source><translation>NV12 через ОЗУ</translation></message>
@@ -1011,6 +1014,7 @@
     </context>
     <context>
         <name>dr::Application</name>
+        <message><source>Low memory. Choose a shorter replay or wait for the current save to finish.</source><translation>Мало памяти. Выберите повтор покороче или дождитесь окончания сохранения.</translation></message>
         <message><source>Capture slowed while waiting for a free surface.</source><translation>Захват замедлен в ожидании свободной поверхности GPU.</translation></message>
         <message><source>Recording is stopped.</source><translation>Запись остановлена.</translation></message>
         <message><source>Static scene. Repeated frames are skipped.</source><translation>Статичная сцена. Повторяющиеся кадры пропускаются.</translation></message>
