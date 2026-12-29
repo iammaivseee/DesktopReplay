@@ -96,6 +96,11 @@ std::shared_ptr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& f
     std::shared_ptr<ID3D11Texture2D> lease(output, output->texture.Get());
     const bool drawCursor = cursor && frame.cursorVisible && !frame.cursorImage.isNull();
     if (!scale && !drawCursor) return lease;
+    // Some cursor drivers return fresh storage for the same shape on every
+    // movement. Reuse its D2D bitmap while still drawing at the new location.
+    if (drawCursor && m_cursorBitmap && m_cursorKey != frame.cursorImage.cacheKey()
+        && frame.cursorImage == m_cursorPixels)
+        m_cursorKey = frame.cursorImage.cacheKey();
     if (drawCursor && (!m_cursorBitmap || m_cursorKey != frame.cursorImage.cacheKey())) {
         const auto image = frame.cursorImage.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
@@ -104,6 +109,8 @@ std::shared_ptr<ID3D11Texture2D> GpuFrameComposer::compose(const CaptureFrame& f
         hr = m_d2d->CreateBitmap(D2D1::SizeU(image.width(), image.height()), image.constBits(),
                                  static_cast<UINT>(image.bytesPerLine()), &props, &m_cursorBitmap);
         if (FAILED(hr)) return fail(hr);
+        m_cursorPixels = frame.cursorImage;
+        ++m_cursorUploads;
         m_cursorKey = frame.cursorImage.cacheKey();
     }
     m_d2d->SetTarget(output->bitmap.Get());

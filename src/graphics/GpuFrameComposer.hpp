@@ -11,6 +11,7 @@ class GpuFrameComposer {
 public:
     void invalidateBackground() { ++m_generation; }
     uint64_t partialFrames() const { return m_partialFrames; }
+    uint64_t cursorUploads() const { return m_cursorUploads; }
     uint64_t regionCopies() const { return m_regionCopies; }
     std::shared_ptr<ID3D11Texture2D> compose(const CaptureFrame& frame, const QSize& size,
                                                     bool cursor, bool* busy, QString* error);
@@ -26,6 +27,8 @@ private:
     std::array<std::shared_ptr<Surface>, 6> m_pool;
     Surface m_input;
     QSize m_sourceSize, m_outputSize;
+    uint64_t m_cursorUploads = 0;
+    QImage m_cursorPixels;
     qint64 m_cursorKey = 0;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> m_cursorBitmap;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;

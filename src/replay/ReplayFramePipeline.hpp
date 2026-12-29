@@ -17,6 +17,7 @@ public:
     void beforeAcquire(ReplayEngine& engine);
     void submit(ReplayEngine& engine, const CaptureFrame& frame, bool captureCursor);
     uint64_t partialFrames() const { return m_gpuComposer.partialFrames(); }
+    uint64_t cursorUploads() const { return m_gpuComposer.cursorUploads(); }
     uint64_t cursorRegionCopies() const { return m_gpuComposer.regionCopies(); }
     uint64_t converted() const { return m_converted; }
     uint64_t busy() const { return m_busy; }
