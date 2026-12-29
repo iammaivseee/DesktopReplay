@@ -46,7 +46,8 @@ QVariantMap inspect(const QByteArray& data)
         } else if (type == "audio") {
             auto title = tags.value("title",tags.value("handler_name")).toString();
             if (title == "System audio") title = "Game";
-            if (title != "Game" && title != "Microphone" && title != "Voice chat")
+            if (title != "Game" && title != "Microphone" && title != "Voice chat" &&
+                !(title.size()==7 && title.startsWith("Track ") && title.back()>='2' && title.back()<='8'))
                 title = roles.isEmpty() ? "Game" : "Track " + QString::number(roles.size()+1);
             if (roles.contains(title)) title = "Track " + QString::number(roles.size()+1);
             roles << title;
@@ -88,7 +89,7 @@ Sequence::~Sequence() { cancel(); }
 void Sequence::setRoot(const QString& path)
 {
     const auto root = path.isEmpty() ? QString() : QDir(path).canonicalPath();
-    if (root == m_root || dirty() || m_job) return;
+    if (root == m_root || dirty() || m_progress>=0) return;
     m_root = root;
     m_items.clear();
     m_saved.clear();
@@ -298,8 +299,18 @@ void Sequence::finish(const QString& msg,bool ok)
     emit notice(msg,ok);
 }
 
+// A direct signal handler may cancel and even start a different job.
+bool Sequence::announceProgress()
+{
+    const auto generation=m_cancelGeneration;
+    emit changed();
+    return generation==m_cancelGeneration;
+}
+
 void Sequence::cancel()
 {
+    if (m_progress<0) return;
+    ++m_cancelGeneration;
     if (auto* p=std::exchange(m_job,nullptr)) {
         p->kill();
         p->waitForFinished(3000);
@@ -318,7 +329,7 @@ bool Sequence::append(const QString& name,int first,int last)
     const QFileInfo original(path);
     const auto size = original.size(), stamp = original.lastModified().toMSecsSinceEpoch();
     m_progress=0;
-    emit changed();
+    if (!announceProgress()) return false;
     run("ffprobe.exe",probeArgs(path),[=,this](const QByteArray& data) {
         auto row=inspect(data);
         const int length=row.value("duration").toInt();
@@ -384,7 +395,11 @@ bool Sequence::load(const QString& path)
     const auto bytes=file.readAll();
     const auto doc=QJsonDocument::fromJson(bytes).toVariant().toMap();
     auto list=doc.value("clips").toList();
-    if (doc.value("version").toInt()!=2 || list.isEmpty() || list.size()>maxItems) return false;
+    auto integer=[](const QVariant& v, qint64 low, qint64 high) {
+        const auto n=QJsonValue::fromVariant(v).toInteger(-1);
+        return n>=low && n<=high;
+    };
+    if (!integer(doc.value("version"),2,2) || list.isEmpty() || list.size()>maxItems) return false;
     qint64 length=0;
     for (auto& item : list) {
         const auto row=item.toMap();
@@ -393,11 +408,15 @@ bool Sequence::load(const QString& path)
         const auto channels=row["roles"].toStringList();
         const auto gains=row["gains"].toList();
         if (name.isEmpty() || name.contains(':') || QFileInfo(name).fileName()!=name ||
-            a<0 || b<=a || b>d || d>86400000 || channels.size()>8 || channels.size()!=gains.size()
-            || row["signature"].toString().isEmpty() || row["width"].toInt()<2 || row["width"].toInt()>8192
-            || row["height"].toInt()<2 || row["height"].toInt()>8192
-            || row["fps"].toInt()<1 || row["fps"].toInt()>120) return false;
-        for (auto gain : gains) if (gain.toInt()<0 || gain.toInt()>200) return false;
+            !(name.endsWith(".mp4",Qt::CaseInsensitive) || name.endsWith(".mkv",Qt::CaseInsensitive)) ||
+            !integer(row["duration"],1,86400000) || !integer(row["in"],0,d-1) || !integer(row["out"],a+1,d) ||
+            !integer(row["bytes"],1,INT64_MAX) || !integer(row["mtime"],0,INT64_MAX) ||
+            row["roles"].typeId()!=QMetaType::QVariantList || row["gains"].typeId()!=QMetaType::QVariantList ||
+            row["markers"].typeId()!=QMetaType::QVariantList || channels.size()>8 || channels.size()!=gains.size()
+            || row["signature"].toString().isEmpty() || !integer(row["width"],2,8192)
+            || !integer(row["height"],2,8192) || !integer(row["fps"],1,120)) return false;
+        for (const auto& gain : gains) if (!integer(gain,0,200)) return false;
+        for (const auto& mark : row["markers"].toList()) if (!integer(mark,0,d-1)) return false;
         length+=b-a;
     }
     if (length>86400000) return false;
@@ -430,7 +449,7 @@ bool Sequence::render()
     if (!m_temp->isValid()) { m_temp.reset(); return false; }
     m_guard.start();
     m_progress=m_part=0;
-    emit changed();
+    if (!announceProgress()) return false;
     validateNext();
     return true;
 }
@@ -484,8 +503,7 @@ void Sequence::nextPart()
         run("ffmpeg.exe",args,[this](const auto&) {
             ++m_part;
             m_progress=int(m_part*85/m_items.size());
-            emit changed();
-            nextPart();
+            if (announceProgress()) nextPart();
         });
         return;
     }
@@ -518,7 +536,7 @@ void Sequence::nextPart()
     if (marks.contains(',')) args << "-metadata" << "comment="+QString::fromLatin1(marks);
     args << "-f" << "matroska" << m_temp->filePath("result.mkv");
     m_progress=direct ? 5 : 90;
-    emit changed();
+    if (!announceProgress()) return;
     run("ffmpeg.exe",args,[this](const auto&) { verify(); });
 }
 
@@ -526,11 +544,15 @@ void Sequence::verify()
 {
     const auto path=m_temp->filePath("result.mkv");
     m_progress=98;
-    emit changed();
+    if (!announceProgress()) return;
     run("ffprobe.exe",probeArgs(path),[this,path](const auto& data) {
         const auto meta=inspect(data);
         const auto error=tr("Sequence verification failed. Originals are unchanged.");
-        if (!space() || meta.isEmpty() || meta["roles"].toStringList().size()!=roles().size()
+        const auto first=m_items.first().toMap();
+        const int mask=copy() ? -1 : ~1;
+        if (!space() || meta.isEmpty() || meta["roles"].toStringList()!=roles()
+            || meta["width"].toInt()!=(first["width"].toInt() & mask)
+            || meta["height"].toInt()!=(first["height"].toInt() & mask)
             || std::abs(meta["duration"].toInt()-duration())>100+int(m_items.size())*3) return finish(error,false);
         for (int i=0; i<m_items.size(); ++i) if (!available(i)) return finish(error,false);
         const auto name=QDateTime::currentDateTime().toString("'Sequence_'yyyyMMdd_hhmmss_zzz'.mkv'");

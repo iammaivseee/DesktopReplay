@@ -25,13 +25,24 @@ struct ToneInput final : dr::AudioInput {
             QThread::msleep(120); // A slow driver must not block the recorder.
             return false;
         }
+        nextTimestamp = -1;
         now = std::move(clock);
         send = std::move(callback);
         for (int i=0; i<480; ++i)
             samples[i*2] = samples[i*2+1] = float(0.03*std::sin(6.28318530718*(config.microphone ? 1000 : config.processId == 202 ? 1400 : 600)*i/48000));
         return true;
     }
-    void tick() { send(samples,480,2,48000,now()); }
+    // WASAPI timestamps a packet when the device captures it, not when
+    // a delayed consumer finally reads it. Reset the clock on reconnect.
+    int64_t nextTimestamp = -1;
+    void tick() {
+        const auto limit=now();
+        if (nextTimestamp<0 || limit-nextTimestamp>200000000) nextTimestamp=limit;
+        while (nextTimestamp<=limit) {
+            send(samples,480,2,48000,nextTimestamp);
+            nextTimestamp+=10000000;
+        }
+    }
     void stop() override { send = {}; }
     bool isRunning() const override { return bool(send); }
     QString deviceName() const override { return "Synthetic"; }
@@ -345,6 +356,35 @@ inline int recordingModes(bool chat = false)
             if (merge || systemOnly) {
                 if (!extra.isEmpty()) return 9;
             } else if (isolated<0.05 || level(extra,600)>0.001) return 10;
+        }
+    }
+    if (!chat) {
+        inputs.clear();
+        cfg.systemAudioEnabled=false;
+        if (!engine.start(cfg,&error) || inputs.size()!=1) return 28;
+        QElapsedTimer clock;
+        clock.start();
+        for (int i=0;i<180;++i) {
+            if (!(i%3)) engine.submitFrame(frame);
+            inputs.front()->tick();
+            const auto left=(i+1)*10-clock.elapsed();
+            if (left>0) QThread::msleep(static_cast<unsigned long>(left));
+        }
+        dr::ReplayExportJob job;
+        if (!engine.createSnapshotWithAudio(2,&job.packets,&job.streamInfo,&job.audioPackets,
+            &job.audioInfo,&job.audioStartPts,&error,&job.micPackets)) return 29;
+        engine.stop();
+        if (!job.audioInfo.microphoneOnly || job.audioPackets.empty() || !job.micPackets.empty() ||
+            !dr::selectFrozenReplay(job,1.5,dr::ReplayAudioChoice::SystemOnly).audioPackets.empty()) return 30;
+        const auto cut=dr::selectFrozenReplay(job,1.5,dr::ReplayAudioChoice::Both);
+        for (const auto& format : {QString("mp4"),QString("matroska")}) {
+            const auto path=tmp.filePath(format=="mp4" ? "mic.mp4" : "mic.mkv");
+            if (!dr::exportSnapshot(cut.packets,cut.streamInfo,cut.audioPackets,cut.audioInfo,cut.audioStartPts,
+                path,format,&error) || level(decode(path,0),1000)<0.05) return 31;
+            QProcess probe;
+            probe.start(QCoreApplication::applicationDirPath()+"/ffprobe.exe",
+                {"-v","error","-select_streams","a","-show_entries","stream_tags=title,handler_name",path});
+            if (!probe.waitForFinished(5000) || !probe.readAllStandardOutput().contains("Microphone")) return 32;
         }
     }
     return 0;

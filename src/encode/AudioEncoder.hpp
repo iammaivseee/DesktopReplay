@@ -23,6 +23,7 @@ struct AudioStreamInfo {
     int timeBaseNum = 1;
     int timeBaseDen = 48000;
     QByteArray extradata;
+    bool microphoneOnly = false; // Source identity survives a frozen duration selection.
 };
 
 struct AudioEncoderConfig {

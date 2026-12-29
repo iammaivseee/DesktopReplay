@@ -638,7 +638,7 @@ QString ReplayEngine::microphoneDeviceName() const
 
 void ReplayEngine::workerLoop()
 {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // Keep normal priority. A below-normal thread can starve for seconds on a busy CPU.
     QImage current;
     std::shared_ptr<ID3D11Texture2D> currentGpu;
     QByteArray nv12;
@@ -854,6 +854,7 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
         if (audioInfo != nullptr) {
             std::lock_guard lock(m_mutex);
             *audioInfo = m_audioInfo;
+            audioInfo->microphoneOnly = m_microphoneCapture && !m_audioCapture;
         }
     }
 

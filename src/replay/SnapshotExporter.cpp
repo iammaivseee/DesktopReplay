@@ -169,8 +169,9 @@ bool exportSnapshot(const std::vector<ReplayPacketPtr>& videoPackets,
                 }
                 track.stream->time_base = audioStream->time_base;
             }
-            if (chatPackets.empty() && micPackets.empty()) continue;
-            const auto* name = &track == &tracks[2] ? "Microphone" : &track == &tracks[1] ? "Voice chat"
+            if (chatPackets.empty() && micPackets.empty() && !audioInfo.microphoneOnly) continue;
+            const auto* name = &track == &tracks[2] || (&track == &tracks[0] && audioInfo.microphoneOnly)
+                ? "Microphone" : &track == &tracks[1] ? "Voice chat"
                 : chatPackets.empty() ? "System audio" : "Game";
             av_dict_set(&track.stream->metadata, "handler_name", name, 0);
             av_dict_set(&track.stream->metadata, "title", name, 0);

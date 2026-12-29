@@ -70,9 +70,9 @@ ReplayExportJob selectFrozenReplay(const ReplayExportJob& snapshot, double secon
                 destination.push_back(*it);
         }
     };
-    // In separate mode the primary AAC stream contains no microphone samples.
     if (audio != ReplayAudioChoice::Silent) {
-        selectAudio(snapshot.audioPackets, result.audioPackets);
+        if (audio == ReplayAudioChoice::Both || !snapshot.audioInfo.microphoneOnly)
+            selectAudio(snapshot.audioPackets, result.audioPackets);
         selectAudio(snapshot.chatPackets, result.chatPackets);
         if (audio == ReplayAudioChoice::Both) selectAudio(snapshot.micPackets, result.micPackets);
     }

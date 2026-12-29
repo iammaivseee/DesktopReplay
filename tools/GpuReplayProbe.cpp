@@ -1,4 +1,7 @@
 #include "capture/DxgiCapture.hpp"
+#include "audio/WasapiLoopback.hpp"
+#include "replay/SnapshotExporter.hpp"
+#include <cmath>
 #include "replay/ReplayFramePipeline.hpp"
 #include "capture/CaptureManager.hpp"
 #include "capture/FramePacer.hpp"
@@ -58,6 +61,38 @@ static bool verifySession(const char* label, dr::ReplayEngine& engine,
         && first == 0 && end >= minimumSeconds * fps && maxGap <= (fps * 3 + 3) / 4;
 }
 
+// Stand-in endpoints driven by the same monotonic clock as the live mixer.
+// No process or microphone handle is opened in endurance mode.
+struct EnduranceInput final : dr::AudioInput {
+    dr::AudioDataCallback callback;
+    std::function<int64_t()> now;
+    float samples[960]{};
+    int64_t next = 0;
+    bool start(const dr::AudioCaptureConfig& config, std::function<int64_t()> clock,
+               dr::AudioDataCallback send, QString*) override
+    {
+        const int hz = config.microphone ? 1000 : config.processId == 202 ? 1400 : 600;
+        for (int i=0; i<480; ++i)
+            samples[2*i] = samples[2*i+1] = float(.03*std::sin(6.28318530718*hz*i/48000));
+        callback = std::move(send);
+        now = std::move(clock);
+        next = now();
+        return true;
+    }
+    void tick()
+    {
+        const auto limit = now();
+        if (limit-next > 200000000) next = limit;
+        while (next <= limit) {
+            callback(samples,480,2,48000,next);
+            next += 10000000;
+        }
+    }
+    void stop() override { callback = {}; }
+    bool isRunning() const override { return bool(callback); }
+    QString deviceName() const override { return "Synthetic"; }
+};
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     dr::logging::initialize(QStringLiteral("out/bench-logs"));
@@ -71,7 +106,17 @@ int main(int argc, char** argv) {
     if (formatSwitch && (idle || legacy || app.arguments().contains("--stress") ||
                          app.arguments().contains("--resume") || app.arguments().contains("--desktop"))) return 22;
     dr::ReplayFramePipeline pipeline;
-    dr::ReplayEngine engine;
+    const auto index = app.arguments().indexOf("--endurance-minutes");
+    const int minutes = index < 0 ? 0 : app.arguments().value(index+1).toInt();
+    if (index >= 0 && (minutes < 1 || minutes > 480 || app.arguments().contains("--desktop"))) return 41;
+    std::vector<EnduranceInput*> inputs;
+    dr::ReplayEngine::InputFactory audioFactory;
+    if (minutes) audioFactory = [&inputs] {
+        auto endpoint = std::make_unique<EnduranceInput>();
+        inputs.push_back(endpoint.get());
+        return endpoint;
+    };
+    dr::ReplayEngine engine(audioFactory);
     dr::ReplayEngineConfig config;
     config.size = app.arguments().contains("--720p") ? QSize(1280,720) : QSize(1920,1080);
     config.fps = app.arguments().contains("--30fps") ? 30 : app.arguments().contains("--45fps") ? 45 : 60;
@@ -90,9 +135,15 @@ int main(int argc, char** argv) {
     config.captureVendorId = amd ? 0x1002 : hybrid ? 0x8086 : 0x10de;
     const bool stress = app.arguments().contains("--stress");
     const bool pressure = app.arguments().contains("--pressure");
-    const bool hour = app.arguments().contains("--hour");
+    const bool hour = minutes || app.arguments().contains("--hour");
+    if (minutes) {
+        config.mergeAudio = false;
+        config.systemAudioEnabled = config.microphoneEnabled = true;
+        config.audioPid = 101;
+        config.chatPid = 202;
+    }
     if (hour && (stress || pressure || idle || resume || formatSwitch || app.arguments().contains("--desktop"))) return 35;
-    const int duration = hour ? 3660 : pressure ? 26 : stress ? (app.arguments().contains("--soak") ? 180 : 36) : resume ? 8 : 6;
+    const int duration = minutes ? minutes*60 : hour ? 3660 : pressure ? 26 : stress ? (app.arguments().contains("--soak") ? 180 : 36) : resume ? 8 : 6;
     const bool dirty = app.arguments().contains("--dirty");
     const bool duplicates = app.arguments().contains("--duplicates");
     const bool moveRefresh = app.arguments().contains("--move-refresh");
@@ -320,6 +371,23 @@ int main(int argc, char** argv) {
         }
         if (!idle && (!resume || i > config.fps * (duration - 3)) && !submit(i)) { std::printf("Submit failed: %s\n",qPrintable(error)); return 7; }
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now()-before).count());
+        if (minutes) {
+            if (inputs.size()!=3 || !engine.chatActive() || !engine.microphoneActive() || !engine.audioActive()) return 42;
+            for (auto* endpoint : inputs) endpoint->tick();
+            if ((i + 2*config.fps) % (60*config.fps)==0 && !engine.markMoment()) return 43;
+            if (i % (60*config.fps)==0) {
+                std::vector<dr::ReplayPacketPtr> video, audio, mic, chat;
+                dr::VideoStreamInfo v;
+                dr::AudioStreamInfo a;
+                int64_t startPts = 0;
+                if (!engine.createSnapshotWithAudio(4, &video, &v, &audio, &a, &startPts, &error, &mic, &chat)
+                    || audio.empty() || mic.empty() || chat.empty()) return 44;
+                const auto marks = engine.markersFor(video);
+                const auto minute = i / (60*config.fps);
+                const auto path = QString("out/endurance-%1.mp4").arg(minute==1 || minute%60==0 ? minute : 0);
+                if (marks.size()!=1 || !dr::exportSnapshot(video,v,audio,a,startPts,path,"mp4",&error,mic,chat,marks)) return 45;
+            }
+        }
         if (hour && i % (60*config.fps)==0) {
             const auto stats = engine.stats();
             PROCESS_MEMORY_COUNTERS_EX memory{};

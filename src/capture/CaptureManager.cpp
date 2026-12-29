@@ -187,7 +187,7 @@ void CaptureManager::publishStats(const CaptureStats& stats)
 
 void CaptureManager::run(QString monitorId, std::unique_ptr<DxgiCapture> capture)
 {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // Keep normal priority. A below-normal thread can starve for seconds on a busy CPU.
     MonitorInfo monitor = capture->monitor();
     QList<MonitorInfo> monitors;
     QString error;

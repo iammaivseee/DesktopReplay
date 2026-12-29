@@ -56,7 +56,7 @@ bool CaptureManager::startWindow(const AppWindow& target, bool cursor, QString* 
     Microsoft::WRL::ComPtr<ID3D11Device> keepAlive = raw;
     m_thread = std::thread([this, target, cursor, device = std::move(device),
                             ready = std::move(ready), start = consumer.get_future()]() mutable {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        // Keep normal priority. A below-normal thread can starve for seconds on a busy CPU.
         bool initialized = false, announced = false;
         QString failure;
         try {

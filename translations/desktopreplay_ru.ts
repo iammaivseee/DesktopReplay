@@ -2,6 +2,10 @@
 <TS version="2.1" language="ru_RU">
     <context>
         <name>Main</name>
+        <message><source>Quit DesktopReplay?</source><translation>Закрыть DesktopReplay?</translation></message>
+        <message><source>Wait for the current export or cancel it before quitting.</source><translation>Перед выходом дождитесь завершения сохранения или отмените экспорт.</translation></message>
+        <message><source>Unsaved work will be lost. Return to the app to save it first.</source><translation>Несохранённые изменения будут потеряны. Вернитесь в приложение, чтобы их сохранить.</translation></message>
+        <message><source>Quit without saving</source><translation>Выйти без сохранения</translation></message>
         <message><source>Discard changes and start a new sequence?</source><translation>Начать новую подборку без сохранения правок?</translation></message>
         <message><source>New</source><translation>Создать</translation></message>
         <message><source>Add exported copy to sequence</source><translation>Добавить копию в подборку</translation></message>

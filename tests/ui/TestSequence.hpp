@@ -1,6 +1,7 @@
 #pragma once
 #include "app/Sequence.hpp"
 #include <QTemporaryDir>
+#include <QJsonDocument>
 #include <QElapsedTimer>
 #include <QThread>
 #include <QCryptographicHash>
@@ -67,6 +68,18 @@ inline int sequenceTest()
     const auto voice=level(decode(saved,1,2300),1000), blank=level(decode(saved,1,300),1000);
     std::printf("sequence ms=%d game=%.4f silence=%.4f mic=%.4f pad=%.4f\n",seq.duration(),game,quiet,voice,blank);
     if (quiet<0 || quiet>0.001 || game<0.08 || voice<0.15 || blank<0 || blank>0.001) return 9;
+    const auto cancelOnStart=QObject::connect(&seq,&dr::Sequence::progressChanged,[&] {
+        if (seq.progress()==0) seq.cancel();
+    });
+    if (seq.render() || seq.progress()!=-1) return 20;
+    QObject::disconnect(cancelOnStart);
+    const auto cancelOnVerify=QObject::connect(&seq,&dr::Sequence::progressChanged,[&] {
+        if (seq.progress()==98) seq.cancel();
+    });
+    saved.clear();
+    if (!seq.render() || !waitFor(seq) || !saved.isEmpty() ||
+        !QDir(tmp.path()).entryList({".dr-sequence-*"},QDir::Dirs|QDir::Hidden).isEmpty()) return 21;
+    QObject::disconnect(cancelOnVerify);
     if (!seq.render()) return 10;
     seq.cancel();
     if (seq.progress()!=-1) return 11;
@@ -91,6 +104,56 @@ inline int sequenceTest()
         !seq.relink(0,"renamed.mp4") || !seq.save(project)) return 18;
     seq.clearProject();
     if (seq.dirty() || !seq.items().isEmpty() || !seq.load(project)) return 19;
+    QFile good(project);
+    if (!good.open(QIODevice::ReadOnly)) return 22;
+    const auto original=good.readAll();
+    for (QByteArray value : {"null","-1","201","99.5","\"100\"","{}"}) {
+        QByteArray corrupt=original;
+        corrupt.replace("\"gains\":[100]", "\"gains\":["+value+"]");
+        QFile bad(tmp.filePath("bad.drseq"));
+        if (corrupt==original || !bad.open(QIODevice::WriteOnly) || bad.write(corrupt)!=corrupt.size()) return 23;
+        bad.close();
+        if (seq.load(bad.fileName()) || seq.items().size()!=3 || seq.dirty()) return 24;
+    }
+
+    // Alternate containers, resolutions, source cadence and channel roles.
+    // The two series of tones reveal swapped clips, missing padding and drift.
+    seq.clearProject();
+    for (int i=0;i<20;++i) {
+        const auto name=QString("part%1.").arg(i)+(i%2 ? "mp4" : "mkv");
+        QStringList args{"-v","error","-nostdin","-f","lavfi","-i",
+            QString("testsrc2=s=%1:r=%2:d=1").arg(i%2?"256x144":"320x180").arg(30+i%3*15),
+            "-f","lavfi","-i",QString("sine=f=%1:r=48000:d=1").arg(400+i*40)};
+        if (i%2) args << "-f" << "lavfi" << "-i" << "sine=f=1500:r=44100:d=1"
+            << "-map" << "0:v" << "-map" << "1:a" << "-map" << "2:a" << "-metadata:s:a:1" << "handler_name=Microphone";
+        if (i%3==2) args << "-vf" << "select='if(lt(t,0.5),not(mod(n,3)),1)'" << "-fps_mode:v" << "vfr";
+        args << "-metadata" << "comment=DesktopReplay/1,400" << "-c:v" << "libx264" << "-threads" << "2" << "-c:a" << "aac" << tmp.filePath(name);
+        if (!run("ffmpeg",args) || !seq.append(name,100,900) || !waitFor(seq) || seq.items().size()!=i+1) return 25;
+    }
+    if (seq.copy() || seq.duration()!=16000 || !render()) return 26;
+    for (int track=0;track<2;++track) {
+        QProcess decoder;
+        decoder.start(QCoreApplication::applicationDirPath()+"/ffmpeg.exe",
+            {"-v","error","-xerror","-nostdin","-i",saved,"-map",QString("0:a:%1").arg(track),
+             "-ar","48000","-ac","1","-f","f32le","pipe:1"});
+        if (!decoder.waitForFinished(15000) || decoder.exitCode()!=0) return 27;
+        const auto audio=decoder.readAllStandardOutput();
+        if (std::abs(audio.size()/192-16000)>80) return 28;
+        for (int i=0;i<20;++i) for (int offset : {60,640}) {
+            const double n=level(audio.mid((i*800+offset)*192,19200),track ? 1500 : 400+i*40);
+            if (n<0 || (track && !(i%2) ? n>0.001 : n<0.08)) {
+                std::printf("bad join %d +%d ms, track %d, amplitude %.4f\n",i,offset,track,n);
+                return 29;
+            }
+        }
+    }
+    dr::Sequence check;
+    check.setRoot(tmp.path());
+    if (!check.append(QFileInfo(saved).fileName()) || !waitFor(check) || check.items().size()!=1) return 30;
+    const auto marks=check.items().front().toMap()["markers"].toList();
+    if (marks.size()!=20) return 31;
+    for (int i=0;i<20;++i) if (marks.at(i).toInt()!=i*800+300) return 32;
+    std::printf("20 mixed clips, 20 markers, 80 audio checks passed\n");
     return 0;
 }
 }

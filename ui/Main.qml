@@ -115,7 +115,7 @@ ApplicationWindow {
         if (pageDirty()) { pendingPage = page; unsavedDialog.open() } else currentPage = page
     }
     readonly property string installBlockReason: {
-        if (app.replayPendingExports > 0 || app.library.progress >= 0 || app.library.editor.progress >= 0 || app.library.sequence.progress >= 0)
+        if (exportBusy)
             return qsTr("Wait for saving, trimming or export to finish before installing.")
         if ((window.editing && app.library.editor.dirty) || app.library.sequence.dirty)
             return qsTr("Save your project or discard your edits before installing.")
@@ -297,8 +297,54 @@ ApplicationWindow {
     minimumWidth: 760
     minimumHeight: 540
     visible: !startInBackground
+    readonly property bool exportBusy: app.replayPendingExports > 0 || app.library.progress >= 0
+        || app.library.editor.progress >= 0 || app.library.sequence.progress >= 0
+    readonly property bool unsavedWork: (window.editing && app.library.editor.dirty)
+        || app.library.sequence.dirty || window.pageDirty() || app.selectiveSaveSeconds > 0
+    property bool quitConfirmed: false
+    function requestQuit() {
+        if (!exportBusy && !unsavedWork) { quitConfirmed = true; Qt.quit(); return }
+        window.showNormal()
+        window.raise()
+        window.requestActivate()
+        confirmQuit.open()
+    }
+    Dialog {
+        id: confirmQuit
+        objectName: "confirmQuit"
+        modal: true
+        width: Math.min(440, window.width - 40)
+        anchors.centerIn: parent
+        title: qsTr("Quit DesktopReplay?")
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                color: window.t.textPrimary
+                wrapMode: Text.Wrap
+                text: window.exportBusy ? qsTr("Wait for the current export or cancel it before quitting.")
+                    : qsTr("Unsaved work will be lost. Return to the app to save it first.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ActionButton { text: qsTr("Back"); prominent: true; onClicked: confirmQuit.close() }
+                ActionButton {
+                    visible: !window.exportBusy
+                    text: qsTr("Quit without saving")
+                    onClicked: {
+                        if (window.exportBusy) return
+                        window.quitConfirmed = true
+                        Qt.quit()
+                    }
+                }
+            }
+        }
+    }
     onClosing: function(close) {
-        if (trayAvailable) {
+        if (quitConfirmed) return
+        if (!trayAvailable && (exportBusy || unsavedWork)) {
+            close.accepted = false
+            requestQuit()
+        } else if (trayAvailable) {
             close.accepted = false
             window.hide()
         }
@@ -1756,7 +1802,7 @@ ApplicationWindow {
                         }
                     }
                     property var selected: null
-                    readonly property bool shortcuts: !!selected && !sequencePanel.visible && !recoverEdit.visible && !(window.activeFocusItem && window.activeFocusItem.inputMethodComposing !== undefined) && !guide.visible && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
+                    readonly property bool shortcuts: !!selected && !sequencePanel.visible && !recoverEdit.visible && !confirmQuit.visible && !(window.activeFocusItem && window.activeFocusItem.inputMethodComposing !== undefined) && !guide.visible && !exportDialog.visible && !leaveEditor.visible && !editClip.visible && !searchClips.activeFocus
                         && !(window.activeFocusItem instanceof TextInput) && !(window.activeFocusItem instanceof TextEdit)
                         && !updateDialog.visible && !unsavedDialog.visible && !durationDialog.visible
                     property real masterVolume: 0.6
@@ -3071,7 +3117,7 @@ ApplicationWindow {
                                 spacing: 6
                                 ActionButton {
                                     text: qsTr("Change folder")
-                                    enabled: app.library.progress < 0 && app.replayPendingExports === 0
+                                    enabled: !window.exportBusy && !app.library.sequence.dirty
                                     onClicked: if (!app.chooseRecordingDirectory())
                                         toast.show(qsTr("Cannot save to this folder. Check access and try again."), false)
                                 }

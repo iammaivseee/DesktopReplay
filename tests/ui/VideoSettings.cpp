@@ -476,6 +476,18 @@ int main(int argc, char** argv)
         CHECK_UI(sequencePanel && sequencePanel->property("visible").toBool());
         CHECK_UI(preview("sequence"));
         CHECK_UI(QMetaObject::invokeMethod(sequencePanel,"close"));
+        CHECK_UI(QMetaObject::invokeMethod(window,"requestQuit"));
+        auto* confirmQuit = window->findChild<QObject*>("confirmQuit");
+        CHECK_UI(confirmQuit && confirmQuit->property("visible").toBool());
+        CHECK_UI(!window->property("quitConfirmed").toBool());
+        CHECK_UI(QMetaObject::invokeMethod(confirmQuit,"close"));
+        CHECK_UI(seq->render());
+        CHECK_UI(window->property("exportBusy").toBool());
+        CHECK_UI(QMetaObject::invokeMethod(window,"requestQuit"));
+        CHECK_UI(confirmQuit->property("visible").toBool() && !window->property("quitConfirmed").toBool());
+        CHECK_UI(QMetaObject::invokeMethod(confirmQuit,"close"));
+        seq->cancel();
+        CHECK_UI(!window->property("exportBusy").toBool());
         seq->undo();
         CHECK_UI(!seq->dirty());
         const auto selected = lib->clips().first().toMap()["name"].toString();

@@ -229,7 +229,9 @@ int main(int argc, char* argv[])
                          : QStringLiteral("Version %1 is verified and ready to install.")).arg(version));
         });
         QObject::connect(showAction, &QAction::triggered, mainWindow, showWindow);
-        QObject::connect(quitAction, &QAction::triggered, &qtApplication, &QCoreApplication::quit);
+        QObject::connect(quitAction, &QAction::triggered, mainWindow, [mainWindow] {
+            QMetaObject::invokeMethod(mainWindow, "requestQuit");
+        });
         QObject::connect(&tray, &QSystemTrayIcon::activated, mainWindow, [showWindow, &trayMenu](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::Context) {
                 trayMenu.popup(QCursor::pos());

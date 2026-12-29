@@ -54,6 +54,8 @@ private:
     bool available(int index) const;
     bool commit(QVariantList next);
     bool validIndex(int i) const { return m_progress < 0 && i >= 0 && i < m_items.size(); }
+    bool announceProgress();
+    quint64 m_cancelGeneration = 0;
     void finish(const QString& text, bool ok);
     void nextPart();
     void verify();
