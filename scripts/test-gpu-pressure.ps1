@@ -4,6 +4,7 @@
 param(
     [ValidateSet('Nvidia','Intel')]
     [string]$Adapter = 'Nvidia',
+    [switch]$SaveUnderLoad,
     [string]$BuildDir = 'out/build/release'
 )
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,7 @@ $replay = Join-Path $bin 'dr_gpu_replay_probe.exe'
 if (!(Test-Path $renderer) -or !(Test-Path $replay)) { throw 'Build both GPU test targets first.' }
 $device = '--' + $Adapter.ToLowerInvariant()
 $argsReplay = @('--pressure','--adaptive','--auto')
+if ($SaveUnderLoad) { $argsReplay += '--save-load' }
 if ($Adapter -eq 'Intel') { $argsReplay += '--hybrid' }
 $log = Join-Path $root "out/pressure-$Adapter-$PID.log"
 Write-Output 'Offscreen rendering alone'

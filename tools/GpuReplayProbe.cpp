@@ -283,6 +283,8 @@ int main(int argc, char** argv) {
     const auto initialFresh = engine.freshFrames();
     dr::FramePacer pacer;
     auto nextCapture = start;
+    const bool saveUnderLoad = pressure && app.arguments().contains("--save-load");
+    int nextSave = 4;
     int lowest = config.fps;
     for (int i = 1; i <= config.fps * duration; ++i) {
         pacer.waitUntil(start + std::chrono::nanoseconds(i * 1000000000LL / config.fps));
@@ -298,7 +300,8 @@ int main(int argc, char** argv) {
         }
         if (!idle && (!resume || i > config.fps * (duration - 3)) && !submit(i)) { std::printf("Submit failed: %s\n",qPrintable(error)); return 7; }
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now()-before).count());
-        if (stress && i % (config.fps * 4) == 0) {
+        if ((stress || saveUnderLoad) && i >= config.fps * nextSave) {
+            nextSave += 4;
             const auto stats = engine.stats();
             if (app.arguments().contains("--soak")) {
                 const bool shrink = i / (config.fps * 4) % 2;
@@ -331,6 +334,7 @@ int main(int argc, char** argv) {
         if (!engine.gpuCandidate()) return 15;
     }
     if (pressure) {
+        if (saveUnderLoad && nextSave <= duration) return 34;
         std::printf("Minimum target=%d final=%d restarts=%llu\n", lowest, engine.captureFps(), engine.encoderRestarts());
         if (engine.encoderRestarts() || finalStats.durationSeconds < 6.0) return 31;
     }

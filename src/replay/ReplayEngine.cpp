@@ -731,20 +731,15 @@ bool ReplayEngine::createSnapshotWithAudio(double seconds,
         return false;
     }
 
-    std::vector<ReplayPacketPtr> snapshot = m_buffer->snapshotLastSeconds(seconds);
+    const auto origin = m_videoOriginNs.load(std::memory_order_relaxed);
+    const bool still = origin >= 0 && m_idle.load(std::memory_order_relaxed);
+    const auto end = still ? (m_clock.nsecsElapsed() - origin) * m_config.fps / 1000000000LL : 0;
+    auto snapshot = m_buffer->snapshotLastSeconds(seconds, end, still ? 2 * m_config.fps : 0);
     if (snapshot.empty()) {
         if (error != nullptr) {
             *error = QStringLiteral("The replay buffer does not contain a decodable snapshot");
         }
         return false;
-    }
-
-    // Encoders can hold several frames. During stillness extend only the
-    // snapshot's last image to the current media clock, never the live ring.
-    const auto origin = m_videoOriginNs.load(std::memory_order_relaxed);
-    if (origin >= 0 && m_idle.load(std::memory_order_relaxed)) {
-        const auto nowPts = (m_clock.nsecsElapsed() - origin) * m_config.fps / 1000000000LL;
-        extendStillFrame(snapshot, nowPts, m_config.fps, 2 * m_config.fps);
     }
 
     if (streamInfo != nullptr) {

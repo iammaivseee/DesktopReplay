@@ -100,7 +100,8 @@ int main(int argc, char** argv)
     if (intervals.size() < 20) return 9;
     std::sort(intervals.rbegin(), intervals.rend());
     const auto slow = (intervals.size() + 99) / 100;
-    std::printf("Offscreen vendor=%04x frames=%zu fps=%.2f low1=%.2f\n", vendor, intervals.size(),
+    std::printf("Offscreen vendor=%04x frames=%zu fps=%.2f low1=%.2f p95ms=%.3f\n", vendor, intervals.size(),
         intervals.size() / std::accumulate(intervals.begin(), intervals.end(), 0.0),
-        slow / std::accumulate(intervals.begin(), intervals.begin() + slow, 0.0));
+        slow / std::accumulate(intervals.begin(), intervals.begin() + slow, 0.0),
+        1000.0 * intervals[intervals.size() / 20]);
 }

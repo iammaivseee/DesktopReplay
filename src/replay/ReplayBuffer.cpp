@@ -169,7 +169,7 @@ double ReplayBuffer::durationSecondsLocked() const
     return static_cast<double>(last - first) * m_timeBaseNum / m_timeBaseDen;
 }
 
-std::vector<ReplayPacketPtr> ReplayBuffer::snapshotLastSeconds(double seconds) const
+std::vector<ReplayPacketPtr> ReplayBuffer::snapshotLastSeconds(double seconds, int64_t stillEndPts, int maxTicks) const
 {
     std::lock_guard lock(m_mutex);
     std::vector<ReplayPacketPtr> snapshot;
@@ -182,7 +182,10 @@ std::vector<ReplayPacketPtr> ReplayBuffer::snapshotLastSeconds(double seconds) c
     const uint64_t session = m_packets.back()->sessionId;
     const auto ticks = seconds > 0 ? seconds * m_timeBaseDen / m_timeBaseNum : 0.0;
     const auto* last = m_packets.back()->packet;
-    const auto cutoff = last->pts + std::max<int64_t>(1, last->duration) - ticks;
+    // Choose the GOP against the same bounded end that will be muxed.
+    const auto duration = std::max<int64_t>(1, last->duration);
+    const auto extension = maxTicks > 0 ? std::min<int64_t>(stillEndPts - last->pts, maxTicks) : 0;
+    const auto cutoff = last->pts + std::max(duration, extension) - ticks;
     size_t start = std::numeric_limits<size_t>::max();
     for (size_t i = m_packets.size(); i-- > 0;) {
         const auto& packet = m_packets[i];
@@ -199,6 +202,7 @@ std::vector<ReplayPacketPtr> ReplayBuffer::snapshotLastSeconds(double seconds) c
     for (size_t index = start; index < m_packets.size(); ++index) {
         snapshot.push_back(m_packets[index]);
     }
+    if (extension > duration) extendStillFrame(snapshot, stillEndPts, m_timeBaseDen, maxTicks);
     return snapshot;
 }
 

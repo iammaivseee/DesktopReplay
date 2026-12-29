@@ -51,6 +51,22 @@ void pushFrames(ReplayBuffer& buffer, int first, int count, int gop, uint64_t se
 
 }  // namespace
 
+TEST(ReplayBuffer, StillEndSelectsGopWithoutExtendingLiveRing)
+{
+    ReplayBuffer buffer(1, 60);
+    pushFrames(buffer, 0, 331, 120);
+    const auto live = buffer.snapshotLastSeconds(2);
+    ASSERT_EQ(live.front()->packet->pts, 120);
+    for (const auto end : {360, 390, 9999}) {
+        const auto snapshot = buffer.snapshotLastSeconds(2, end, 120);
+        ASSERT_FALSE(snapshot.empty());
+        EXPECT_EQ(snapshot.front()->packet->pts, 240);
+        EXPECT_EQ(snapshot.back()->packet->duration, std::min(end - 330, 120));
+    }
+    EXPECT_EQ(buffer.snapshotLastSeconds(2, 359, 120).front()->packet->pts, 120);
+    EXPECT_EQ(live.back()->packet->duration, 0);
+}
+
 TEST(ReplayBuffer, StillImageDurationIsBoundedAndPrivateToSnapshot)
 {
     ReplayBuffer buffer(1, 60);

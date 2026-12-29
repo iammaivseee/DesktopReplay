@@ -64,7 +64,7 @@ public:
 
     // Returns a decodable range covering at least the requested duration. The
     // range always starts with a keyframe and never copies packet payloads.
-    std::vector<ReplayPacketPtr> snapshotLastSeconds(double seconds) const;
+    std::vector<ReplayPacketPtr> snapshotLastSeconds(double seconds, int64_t stillEndPts = 0, int maxTicks = 0) const;
 
     // Audio variant: returns the newest session's packets whose PTS is at or
     // after the given tick.
